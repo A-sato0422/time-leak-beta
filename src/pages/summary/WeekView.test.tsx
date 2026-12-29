@@ -133,8 +133,11 @@ function barSegments() {
 }
 
 function expectHeadingAndMonday(monday: string) {
-  expect(screen.getByRole('heading', { name: '集計タブ：週' })).toBeInTheDocument()
-  expect(screen.getByText(new RegExp(monday))).toBeInTheDocument()
+  const heading = screen.getByRole('heading', { name: '集計タブ：週' })
+  expect(heading).toBeInTheDocument()
+  // LocationProbe のパス表示にも日付が含まれるため、ビューの範囲だけを調べる
+  const view = heading.closest('section')!
+  expect(within(view).getByText(new RegExp(monday))).toBeInTheDocument()
 }
 
 function expectNoResult() {
