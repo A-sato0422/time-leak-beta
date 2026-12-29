@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { findOverlaps, type OverlapTarget } from '../shared/overlap.js'
 import type { TimeEntry } from '../shared/types.js'
 import {
+  isDateTime,
   validateEntryInput,
   type ValidationResult,
   type ValidEntryInput,
@@ -35,13 +36,16 @@ export function toInputObject(value: unknown): ValidationResult<Record<string, u
 /**
  * 記録の入力を、カテゴリと学習内容の存在も含めてチェックする。
  * 学習内容の uuid 形式は、問い合わせで型の変換エラー（500）にならないように先に確かめる。
+ * `currentTopicId` は修正のときの今の学習内容。`study_topic_id` が省略されたら、
+ * 学習内容が必須のカテゴリではこれを引き継ぎ、不要なカテゴリでは null にする。
  */
 export async function checkEntryInput(
   supabase: SupabaseClient,
   input: Record<string, unknown>,
   now: Date,
+  currentTopicId: string | null = null,
 ): Promise<ValidationResult<ValidEntryInput & Pick<TimeEntry, 'category_id'>>> {
-  const { category_id, study_topic_id = null } = input
+  const { category_id } = input
   if (!isUuid(category_id)) return { ok: false, message: 'カテゴリを指定してください' }
 
   const category = await supabase
@@ -53,11 +57,17 @@ export async function checkEntryInput(
   if (!category.data) return { ok: false, message: 'カテゴリが見つかりません' }
 
   const requiresTopic: boolean = category.data.requires_topic
+  const inheritedTopicId = requiresTopic ? currentTopicId : null
+  const { study_topic_id = inheritedTopicId } = input
   if (requiresTopic && study_topic_id !== null && study_topic_id !== '') {
     if (!isUuid(study_topic_id)) return { ok: false, message: '学習内容が正しくありません' }
   }
 
-  const checked = validateEntryInput(input, { requires_topic: requiresTopic }, now)
+  const checked = validateEntryInput(
+    { ...input, study_topic_id },
+    { requires_topic: requiresTopic },
+    now,
+  )
   if (!checked.ok) return checked
 
   if (checked.value.study_topic_id !== null) {
@@ -70,6 +80,43 @@ export async function checkEntryInput(
     if (!topic.data) return { ok: false, message: '学習内容が見つかりません' }
   }
   return { ok: true, value: { category_id, ...checked.value } }
+}
+
+/** 期間の指定をチェックする（SPEC 8.2 GET /api/entries）。日時の形式は記録の入力と同じ */
+export function validateRange(
+  from: unknown,
+  to: unknown,
+): ValidationResult<{ from: string; to: string }> {
+  if (!isDateTime(from)) return { ok: false, message: '期間の開始が正しくありません' }
+  if (!isDateTime(to)) return { ok: false, message: '期間の終了が正しくありません' }
+  if (Date.parse(to) <= Date.parse(from)) {
+    return { ok: false, message: '期間の終了は開始より後にしてください' }
+  }
+  return { ok: true, value: { from, to } }
+}
+
+/** Supabase が1回の取得で返す件数の上限 */
+const PAGE_SIZE = 1000
+
+/** 期間と重なる記録（進行中を含む）を、開始の順にすべて取得する（SPEC 8.2） */
+export async function fetchEntriesBetween(
+  supabase: SupabaseClient,
+  from: string,
+  to: string,
+): Promise<TimeEntry[]> {
+  const entries: TimeEntry[] = []
+  for (;;) {
+    const { data, error } = await supabase
+      .from('time_entries')
+      .select()
+      .lt('started_at', new Date(to).toISOString())
+      .or(`ended_at.gt.${new Date(from).toISOString()},ended_at.is.null`)
+      .order('started_at')
+      .range(entries.length, entries.length + PAGE_SIZE - 1)
+    if (error) throw error
+    entries.push(...data)
+    if (data.length < PAGE_SIZE) return entries
+  }
 }
 
 /** `startedAt` より後にかかる記録（進行中を含む）を、開始の順に取得する。重なりの判定に使う */
