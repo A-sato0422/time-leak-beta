@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react'
 import type { TimeEntry } from '../../../shared/types'
+import type { Period } from '../../lib/date'
 import { formatRowTime, type TimelineRow } from './timeline'
 
 export type TimelineListProps = {
@@ -9,6 +10,8 @@ export type TimelineListProps = {
   rows: TimelineRow[]
   /** 記録の行をタップしたときに呼ぶ */
   onSelectEntry: (entry: TimeEntry) => void
+  /** 未記録の行をタップしたときに、表示している時間帯を渡して呼ぶ */
+  onSelectGap: (gap: Period) => void
 }
 
 /**
@@ -17,9 +20,14 @@ export type TimelineListProps = {
  * - 未記録の行：「開始〜終了」と「未記録」
  * - 行がないとき：「記録がありません」
  *
- * 記録の行はボタンで、タップすると `onSelectEntry` を呼ぶ。未記録の行のタップは T27 で props を足す。
+ * 行はボタンで、タップすると記録の行は `onSelectEntry`、未記録の行は `onSelectGap` を呼ぶ。
  */
-export function TimelineList({ date, rows, onSelectEntry }: TimelineListProps): ReactElement {
+export function TimelineList({
+  date,
+  rows,
+  onSelectEntry,
+  onSelectGap,
+}: TimelineListProps): ReactElement {
   if (rows.length === 0) return <p className="text-center text-gray-500">記録がありません</p>
 
   return (
@@ -31,7 +39,7 @@ export function TimelineList({ date, rows, onSelectEntry }: TimelineListProps): 
           </li>
         ) : (
           <li key={`gap-${row.start.getTime()}`}>
-            <GapRow date={date} row={row} />
+            <GapRow date={date} row={row} onSelect={onSelectGap} />
           </li>
         ),
       )}
@@ -39,7 +47,7 @@ export function TimelineList({ date, rows, onSelectEntry }: TimelineListProps): 
   )
 }
 
-/** 行の見た目の共通部分。T27 では、未記録の行の中身もボタンに置き換える */
+/** 行の見た目の共通部分 */
 const ROW_CLASS = 'flex min-h-12 w-full items-center gap-3 rounded-lg border px-3 py-2'
 
 function EntryRow({
@@ -81,16 +89,22 @@ function EntryRow({
 function GapRow({
   date,
   row,
+  onSelect,
 }: {
   date: string
   row: Extract<TimelineRow, { type: 'gap' }>
+  onSelect: (gap: Period) => void
 }): ReactElement {
   return (
-    <div className={`${ROW_CLASS} justify-between border-dashed border-gray-300 text-gray-500`}>
+    <button
+      type="button"
+      onClick={() => onSelect({ start: row.start, end: row.end })}
+      className={`${ROW_CLASS} justify-between border-dashed border-gray-300 text-gray-500 active:bg-gray-100`}
+    >
       <span className="text-sm tabular-nums">
         {formatRowTime(row.start, date, 'start')}〜{formatRowTime(row.end, date, 'end')}
       </span>
       <span>未記録</span>
-    </div>
+    </button>
   )
 }

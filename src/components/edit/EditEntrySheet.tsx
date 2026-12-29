@@ -1,9 +1,9 @@
 import { useState, type ReactElement } from 'react'
 import type { Category, StudyTopic, TimeEntry } from '../../../shared/types'
 import { ApiClientError, apiFetch } from '../../lib/apiClient'
-import { EntrySheet, type ConflictRow } from './EntrySheet'
+import { EntrySheet } from './EntrySheet'
 import { buildEntryPatch, toEntryFormValues, type EntryFormValues } from './entryForm'
-import { formatRowTime } from './timeline'
+import { toConflictRow } from './timeline'
 
 export type EditEntrySheetProps = {
   /** 対象日（`YYYY-MM-DD`）。重なっている記録の時刻の表示に使う */
@@ -85,16 +85,4 @@ export function EditEntrySheet({
       onClose={onClose}
     />
   )
-}
-
-function toConflictRow(entry: TimeEntry, categories: Category[], date: string): ConflictRow {
-  const start = formatRowTime(new Date(entry.started_at), date, 'start')
-  const end =
-    entry.ended_at === null ? '進行中' : formatRowTime(new Date(entry.ended_at), date, 'end')
-  return {
-    id: entry.id,
-    // 画面を開いたあとに別の端末で追加されたカテゴリは、一覧にない
-    categoryName: categories.find((c) => c.id === entry.category_id)?.name ?? '不明なカテゴリ',
-    time: `${start}〜${end}`,
-  }
 }

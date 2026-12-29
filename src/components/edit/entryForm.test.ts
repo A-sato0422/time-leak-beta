@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { AI, READING, STOCK, STUDY, entry } from '../../test/entryFixtures'
-import { buildEntryPatch, toEntryFormValues, type EntryFormValues } from './entryForm'
+import {
+  buildEntryCreate,
+  buildEntryPatch,
+  toEntryFormValues,
+  toNewEntryFormValues,
+  type EntryFormValues,
+} from './entryForm'
 
 // テスト対象：src/components/edit/entryForm.ts
 // - タイムゾーンは JST とする（SPEC 3章、11.7）。
@@ -133,5 +139,129 @@ describe('buildEntryPatch（SPEC 8.2「変更する項目のみ」）', () => {
     expect(
       buildEntryPatch(READING_VALUES, { ...READING_VALUES, categoryId: STUDY.id }, STUDY),
     ).toStrictEqual({ ok: false, message: '学習内容を選択してください' })
+  })
+})
+
+/** 秒以下を持つ未記録の時間帯 */
+const GAP = {
+  start: new Date('2026-10-14T10:00:45.678+09:00'),
+  end: new Date('2026-10-14T12:00:30.123+09:00'),
+}
+
+/** `GAP` の追加シートで、読書を選んだだけのフォームの値 */
+const NEW_VALUES: EntryFormValues = {
+  categoryId: READING.id,
+  studyTopicId: '',
+  startedAt: '2026-10-14T10:00',
+  endedAt: '2026-10-14T12:00',
+}
+
+/** 本文の日時が、タイムゾーン付きの ISO 8601 で、ミリ秒まで期待する瞬間であることを確かめる */
+function expectExact(value: unknown, expected: Date) {
+  expect(value).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/)
+  expect(Date.parse(value as string)).toBe(expected.getTime())
+}
+
+/** 追加の本文の組み立てに成功することを確かめて、本文を返す */
+function createBodyOf(values: EntryFormValues, category: { requires_topic: boolean } = READING) {
+  const result = buildEntryCreate(GAP, values, category)
+  if (!result.ok) throw new Error(`失敗しました: ${result.message}`)
+  return result.body
+}
+
+describe('toNewEntryFormValues（SPEC 5.7「その時間帯を初期値にした追加シート」、TASK.md T27）', () => {
+  it('カテゴリと学習内容は未選択（空文字）で、開始日時・終了日時は時間帯の JST の分単位（秒以下は切り捨て）になる', () => {
+    expect(toNewEntryFormValues(GAP)).toStrictEqual({
+      categoryId: '',
+      studyTopicId: '',
+      startedAt: '2026-10-14T10:00',
+      endedAt: '2026-10-14T12:00',
+    })
+  })
+  it('時間帯の終わりが翌日の 0:00 なら、終了日時は翌日の日付の 00:00 になる（SPEC 3章）', () => {
+    const values = toNewEntryFormValues({
+      start: new Date('2026-10-14T23:00:00+09:00'),
+      end: new Date('2026-10-15T00:00:00+09:00'),
+    })
+
+    expect(values.startedAt).toBe('2026-10-14T23:00')
+    expect(values.endedAt).toBe('2026-10-15T00:00')
+  })
+})
+
+describe('buildEntryCreate（SPEC 8.2 POST /api/entries）', () => {
+  it('秒以下を持つ時間帯で日時を変えていなければ、started_at・ended_at は時間帯の時刻とミリ秒まで同じ瞬間の、タイムゾーン付き ISO 8601 になる（SPEC 3章「端が接するのは重なりではない」）', () => {
+    const body = createBodyOf(NEW_VALUES)
+
+    expectExact(body.started_at, GAP.start)
+    expectExact(body.ended_at, GAP.end)
+  })
+  it('開始日時だけを変えると、started_at は入力値を JST として変換した瞬間になり、ended_at は時間帯の終わりの正確な時刻のままになる', () => {
+    const body = createBodyOf({ ...NEW_VALUES, startedAt: '2026-10-14T10:30' })
+
+    expectInstant(body.started_at, '2026-10-14T10:30')
+    expectExact(body.ended_at, GAP.end)
+  })
+  it('終了日時だけを変えると、ended_at は入力値を JST として変換した瞬間になり、started_at は時間帯の始まりの正確な時刻のままになる', () => {
+    const body = createBodyOf({ ...NEW_VALUES, endedAt: '2026-10-14T11:30' })
+
+    expectExact(body.started_at, GAP.start)
+    expectInstant(body.ended_at, '2026-10-14T11:30')
+  })
+  it('日時を変えたあと初期値に戻すと、時間帯の正確な時刻になる', () => {
+    const changed = { ...NEW_VALUES, startedAt: '2026-10-14T10:30', endedAt: '2026-10-14T11:30' }
+    expectInstant(createBodyOf(changed).started_at, '2026-10-14T10:30')
+
+    const body = createBodyOf({
+      ...changed,
+      startedAt: NEW_VALUES.startedAt,
+      endedAt: NEW_VALUES.endedAt,
+    })
+
+    expectExact(body.started_at, GAP.start)
+    expectExact(body.ended_at, GAP.end)
+  })
+  it('学習内容が不要なカテゴリでは、本文は category_id・started_at・ended_at だけになる（SPEC 7.2）', () => {
+    // 学習内容を選んだあとにカテゴリを変えると、値が残る
+    const body = createBodyOf({ ...NEW_VALUES, studyTopicId: AI.id })
+
+    expect(Object.keys(body).sort()).toEqual(['category_id', 'ended_at', 'started_at'])
+    expect(body.category_id).toBe(READING.id)
+  })
+  it('学習内容が必須のカテゴリでは、本文に study_topic_id も含む（SPEC 4.4）', () => {
+    const body = createBodyOf({ ...NEW_VALUES, categoryId: STUDY.id, studyTopicId: AI.id }, STUDY)
+
+    expect(Object.keys(body).sort()).toEqual([
+      'category_id',
+      'ended_at',
+      'started_at',
+      'study_topic_id',
+    ])
+    expect(body.category_id).toBe(STUDY.id)
+    expect(body.study_topic_id).toBe(AI.id)
+  })
+  it('カテゴリが未選択なら「カテゴリを選択してください」で失敗する', () => {
+    expect(buildEntryCreate(GAP, { ...NEW_VALUES, categoryId: '' }, undefined)).toStrictEqual({
+      ok: false,
+      message: 'カテゴリを選択してください',
+    })
+  })
+  it('開始日時が空欄なら「開始日時が正しくありません」で失敗する', () => {
+    expect(buildEntryCreate(GAP, { ...NEW_VALUES, startedAt: '' }, READING)).toStrictEqual({
+      ok: false,
+      message: '開始日時が正しくありません',
+    })
+  })
+  it('終了日時が空欄なら「終了日時が正しくありません」で失敗する', () => {
+    expect(buildEntryCreate(GAP, { ...NEW_VALUES, endedAt: '' }, READING)).toStrictEqual({
+      ok: false,
+      message: '終了日時が正しくありません',
+    })
+  })
+  it('学習内容が必須のカテゴリで未選択なら「学習内容を選択してください」で失敗する（SPEC 4.4）', () => {
+    expect(buildEntryCreate(GAP, { ...NEW_VALUES, categoryId: STUDY.id }, STUDY)).toStrictEqual({
+      ok: false,
+      message: '学習内容を選択してください',
+    })
   })
 })

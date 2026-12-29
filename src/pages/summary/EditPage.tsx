@@ -1,12 +1,14 @@
 import { useState, type ReactElement } from 'react'
 import { useParams } from 'react-router'
 import type { TimeEntry } from '../../../shared/types'
+import { AddEntrySheet } from '../../components/edit/AddEntrySheet'
 import { EditEntrySheet } from '../../components/edit/EditEntrySheet'
 import { TimelineList } from '../../components/edit/TimelineList'
 import { buildTimeline } from '../../components/edit/timeline'
 import { useCategories } from '../../hooks/useCategories'
 import { useEntries } from '../../hooks/useEntries'
 import { useStudyTopics } from '../../hooks/useStudyTopics'
+import type { Period } from '../../lib/date'
 import { getDayEntriesRange, type EntriesRange } from '../../lib/summaryRange'
 import { NotFoundPage } from '../NotFoundPage'
 
@@ -37,13 +39,15 @@ function dayRangeOf(date: string): EntriesRange | null {
   }
 }
 
-/** 記録・カテゴリ・学習内容を取得して、一覧と編集シートを表示する */
+/** 記録・カテゴリ・学習内容を取得して、一覧と編集・追加のシートを表示する */
 function EditContent({ date, range }: { date: string; range: EntriesRange }): ReactElement {
   const entries = useEntries(range.from, range.to)
   const categories = useCategories()
   const studyTopics = useStudyTopics()
   // 取り直した一覧から消えてもシートを閉じないように、記録そのものを持つ
   const [editing, setEditing] = useState<TimeEntry | null>(null)
+  // 今日の末尾の行の終わりは現在時刻のため、タップした時点の時間帯を持つ
+  const [adding, setAdding] = useState<Period | null>(null)
   const resources = [entries, categories, studyTopics]
   const failed = resources.filter((resource) => resource.error !== null)
 
@@ -75,6 +79,7 @@ function EditContent({ date, range }: { date: string; range: EntriesRange }): Re
             now: new Date(),
           })}
           onSelectEntry={setEditing}
+          onSelectGap={setAdding}
         />
       ) : failed.length === 0 ? (
         <p className="text-center text-gray-500">読み込み中</p>
@@ -87,6 +92,16 @@ function EditContent({ date, range }: { date: string; range: EntriesRange }): Re
           studyTopics={studyTopics.data}
           onChanged={() => void entries.refetch()}
           onClose={() => setEditing(null)}
+        />
+      ) : null}
+      {adding && categories.data && studyTopics.data ? (
+        <AddEntrySheet
+          date={date}
+          gap={adding}
+          categories={categories.data}
+          studyTopics={studyTopics.data}
+          onChanged={() => void entries.refetch()}
+          onClose={() => setAdding(null)}
         />
       ) : null}
     </>
