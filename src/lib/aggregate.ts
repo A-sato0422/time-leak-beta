@@ -3,6 +3,7 @@
  * 時間の長さはすべてミリ秒。表示は `formatDuration`（`./date`）で行う。
  */
 import type { Category, Kind, StudyTopic, TimeEntry } from '../../shared/types'
+import { clipEntry, getDayRange } from './date'
 import type { Period } from './date'
 
 /** 分類別の合計と未記録（SPEC 5.4「分類別の合計」、5.5） */
@@ -74,13 +75,138 @@ export type DaySummaryInput = {
   now: Date
 }
 
+/** 対象期間で切り取り、カテゴリと学習内容を解決した記録 */
+type ResolvedRecord = Period & {
+  entryId: string
+  category: Category
+  /** `requires_topic` のカテゴリで学習内容があるときのみ。それ以外は null */
+  topic: StudyTopic | null
+}
+
+type AggregateSource = {
+  entries: TimeEntry[]
+  categories: Category[]
+  studyTopics: StudyTopic[]
+  now: Date
+}
+
+function findById<T extends { id: string }>(items: T[], id: string, label: string): T {
+  const item = items.find((candidate) => candidate.id === id)
+  if (!item) throw new Error(`${label}が一覧にありません: ${id}`)
+  return item
+}
+
+/** `period` に含まれる記録を、開始時刻の順で返す。期間の外の記録は参照も解決しない */
+function resolveRecords(period: Period, source: AggregateSource): ResolvedRecord[] {
+  const { entries, categories, studyTopics, now } = source
+  return entries
+    .flatMap((entry) => {
+      const clipped = clipEntry(entry, period, now)
+      if (!clipped) return []
+      const category = findById(categories, entry.category_id, 'カテゴリ')
+      const topic =
+        entry.study_topic_id === null
+          ? null
+          : findById(studyTopics, entry.study_topic_id, '学習内容')
+      return [
+        {
+          ...clipped,
+          entryId: entry.id,
+          category,
+          topic: category.requires_topic ? topic : null,
+        },
+      ]
+    })
+    .sort((a, b) => a.start.getTime() - b.start.getTime())
+}
+
+/** `period` のうち、現在時刻までに経過した部分の終わり。まだ始まっていなければ開始と同じ */
+function getElapsedEnd({ start, end }: Period, now: Date): Date {
+  return new Date(Math.max(start.getTime(), Math.min(end.getTime(), now.getTime())))
+}
+
+/** id ごとに長さを合計し、`sort_order` の昇順で返す */
+function totalById<T extends { id: string; sort_order: number }>(
+  items: { item: T; ms: number }[],
+): { item: T; ms: number }[] {
+  const totals = new Map<string, { item: T; ms: number }>()
+  for (const { item, ms } of items) {
+    totals.set(item.id, { item, ms: (totals.get(item.id)?.ms ?? 0) + ms })
+  }
+  return [...totals.values()].sort((a, b) => a.item.sort_order - b.item.sort_order)
+}
+
+/** `resolveRecords` の結果から、`period` の内訳を作る */
+function toBreakdown(records: ResolvedRecord[], period: Period, now: Date): Breakdown {
+  const timed = records.map((record) => ({
+    ...record,
+    ms: record.end.getTime() - record.start.getTime(),
+  }))
+
+  const elapsed = getElapsedEnd(period, now).getTime() - period.start.getTime()
+  const kinds: KindTotals = { productive: 0, neutral: 0, waste: 0, unrecorded: elapsed }
+  for (const { category, ms } of timed) {
+    kinds[category.kind] += ms
+    kinds.unrecorded -= ms
+  }
+
+  const categories = totalById(timed.map(({ category, ms }) => ({ item: category, ms }))).map(
+    ({ item, ms }) => ({ category: item, ms }),
+  )
+  const topics = totalById(
+    timed.flatMap(({ topic, ms }) => (topic ? [{ item: topic, ms }] : [])),
+  ).map(({ item, ms }) => ({ topic: item, ms }))
+
+  return {
+    kinds,
+    categories,
+    waste: categories.filter(({ category }) => category.kind === 'waste'),
+    topics,
+  }
+}
+
+/** 開始時刻の順の記録と、そのあいだの未記録を、`period` の現在時刻まで隙間なく並べる */
+function toSegments(records: ResolvedRecord[], period: Period, now: Date): Segment[] {
+  const segments: Segment[] = []
+  let cursor = period.start
+
+  const fillGap = (until: Date) => {
+    if (cursor < until) {
+      segments.push({
+        start: cursor,
+        end: until,
+        entryId: null,
+        category: null,
+        topic: null,
+        color: null,
+      })
+    }
+  }
+
+  for (const record of records) {
+    fillGap(record.start)
+    segments.push({ ...record, color: record.topic?.color ?? record.category.color })
+    cursor = record.end
+  }
+  fillGap(getElapsedEnd(period, now))
+
+  return segments
+}
+
 /**
  * 1日分を集計する（SPEC 5.4、6）。
  *
  * @throws {RangeError} `date` が `YYYY-MM-DD` 形式でない、または存在しない日付のとき
  * @throws {Error} 対象の日に含まれる記録の `category_id`・`study_topic_id` が一覧にないとき
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- スタブ。実装時にこの行を消す
-export function summarizeDay(_input: DaySummaryInput): DaySummary {
-  throw new Error('not implemented')
+export function summarizeDay(input: DaySummaryInput): DaySummary {
+  const { date, now } = input
+  const period = getDayRange(date)
+  const records = resolveRecords(period, input)
+
+  return {
+    date,
+    ...toBreakdown(records, period, now),
+    segments: toSegments(records, period, now),
+  }
 }
