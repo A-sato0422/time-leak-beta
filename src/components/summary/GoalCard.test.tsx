@@ -59,6 +59,14 @@ describe('GoalCard（目標進捗カード、SPEC 5.5、6「週目標の進捗�
       expect(card).not.toHaveTextContent('62.5')
     })
 
+    // SPEC 5.5「達成率」。先に割ってから 100 を掛けると 28.999… になる値
+    it('合計 5:48 は 29% と表示する（浮動小数点誤差で 28% にならない）', () => {
+      const card = renderCard(goal(5 * 60, 48))
+      expect(compact(card)).toContain('5:48/20:00')
+      expect(rate(card, 29)).toBeInTheDocument()
+      expect(card).not.toHaveTextContent('28%')
+    })
+
     // SPEC 5.5「内訳（自己学習・読書）」
     it('内訳を、渡された順に「自己学習 9:00」「読書 3:30」の2項目で表示する', () => {
       const card = renderCard(goal(9 * 60, 3 * 60 + 30))
