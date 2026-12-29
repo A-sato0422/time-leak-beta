@@ -210,3 +210,77 @@ export function summarizeDay(input: DaySummaryInput): DaySummary {
     segments: toSegments(records, period, now),
   }
 }
+
+/** 曜日別の積み上げの1段（SPEC 5.5「曜日別の積み上げ棒グラフ」） */
+export type StackItem = {
+  category: Category
+  /** `requires_topic` のカテゴリで学習内容があるときのみ。それ以外は null */
+  topic: StudyTopic | null
+  /** 塗る色。学習内容があればその色、なければカテゴリの色 */
+  color: string
+  ms: number
+}
+
+/** 1日分の積み上げ */
+export type WeekDay = {
+  /** `YYYY-MM-DD`。棒をタップしたときの移動先 */
+  date: string
+  /**
+   * 時間が 0 より大きい段。カテゴリの `sort_order` の昇順。
+   * 同じカテゴリ内は学習内容の `sort_order` の昇順で、学習内容なしは最後。未記録は含めない
+   */
+  stacks: StackItem[]
+}
+
+/** 週目標の進捗（SPEC 5.5「目標進捗カード」、6「週目標の進捗」） */
+export type GoalProgress = {
+  /** 週目標の対象カテゴリの合計 */
+  totalMs: number
+  /** `WEEKLY_GOAL_HOURS` をミリ秒にした値 */
+  targetMs: number
+  /** `totalMs / targetMs`。1 が 100%。上限で切らない */
+  rate: number
+  /** `totalMs >= targetMs` */
+  achieved: boolean
+  /**
+   * 対象カテゴリごとの内訳。`sort_order` の昇順。
+   * アーカイブ済みでないものは時間が 0 でも含め、アーカイブ済みは時間があるときのみ含める
+   */
+  categories: CategoryTotal[]
+}
+
+/** 1週間分の集計結果。`Breakdown` は週全体の値 */
+export type WeekSummary = Breakdown & {
+  /** 週の月曜日（`YYYY-MM-DD`） */
+  monday: string
+  /** 月曜から日曜の7件 */
+  days: WeekDay[]
+  goal: GoalProgress
+  /** 前週比：この週の無駄時間合計 − 前週の無駄時間合計（SPEC 6「前週比」） */
+  wasteDiffMs: number
+}
+
+export type WeekSummaryInput = {
+  /** `YYYY-MM-DD`。週内のどの曜日でもよい */
+  date: string
+  /**
+   * 前週比のため、前週の月曜 0:00 からこの週の終わりまでの記録を含めて渡す。
+   * 範囲外の記録が含まれていてもよい。順序は問わない
+   */
+  entries: TimeEntry[]
+  /** アーカイブ済みも含むすべてのカテゴリ */
+  categories: Category[]
+  studyTopics: StudyTopic[]
+  now: Date
+}
+
+/**
+ * 1週間分を集計する（SPEC 5.5、6）。
+ *
+ * @throws {RangeError} `date` が `YYYY-MM-DD` 形式でない、または存在しない日付のとき
+ * @throws {Error} この週か前週に含まれる記録の `category_id`・`study_topic_id` が一覧にないとき
+ */
+export function summarizeWeek(input: WeekSummaryInput): WeekSummary {
+  void input
+  throw new Error('not implemented')
+}
