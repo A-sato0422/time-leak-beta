@@ -8,6 +8,26 @@ export function formatLocalDate(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
+const MS_PER_MINUTE = 60 * 1000
+
+/** `YYYY-MM-DD` をローカルの 0:00 にする。形式が違う、または存在しない日付は RangeError。 */
+function parseLocalDate(value: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (match) {
+    const [, y, m, d] = match.map(Number)
+    const date = new Date(y, m - 1, d)
+    // 存在しない日付（02-30 など）は繰り上がるため、元の文字列と一致しない
+    if (formatLocalDate(date) === value) return date
+  }
+  throw new RangeError(`日付が不正です: ${value}`)
+}
+
+function addDays(date: Date, days: number): Date {
+  const result = new Date(date)
+  result.setDate(result.getDate() + days)
+  return result
+}
+
 /**
  * 期間。`[start, end)`（開始を含み、終了を含まない）。
  * 日・週の範囲と、記録を切り取った区間の両方に使う。長さ（ミリ秒）は `end - start`。
@@ -24,8 +44,8 @@ export type Period = {
  * @throws {RangeError} `date` が `YYYY-MM-DD` 形式でない、または存在しない日付のとき
  */
 export function getDayRange(date: string): Period {
-  void date
-  throw new Error('not implemented')
+  const start = parseLocalDate(date)
+  return { start, end: addDays(start, 1) }
 }
 
 /**
@@ -35,8 +55,9 @@ export function getDayRange(date: string): Period {
  * @throws {RangeError} `date` が `YYYY-MM-DD` 形式でない、または存在しない日付のとき
  */
 export function getMonday(date: string): string {
-  void date
-  throw new Error('not implemented')
+  const day = parseLocalDate(date)
+  // getDay() は日曜が 0。月曜からの経過日数に直す
+  return formatLocalDate(addDays(day, -((day.getDay() + 6) % 7)))
 }
 
 /**
@@ -46,8 +67,8 @@ export function getMonday(date: string): string {
  * @throws {RangeError} `date` が `YYYY-MM-DD` 形式でない、または存在しない日付のとき
  */
 export function getWeekRange(date: string): Period {
-  void date
-  throw new Error('not implemented')
+  const start = parseLocalDate(getMonday(date))
+  return { start, end: addDays(start, 7) }
 }
 
 /**
@@ -64,8 +85,10 @@ export function clipEntry(
   period: Period,
   now: Date,
 ): Period | null {
-  void [entry, period, now]
-  throw new Error('not implemented')
+  const endedAt = entry.ended_at === null ? now.getTime() : Date.parse(entry.ended_at)
+  const start = Math.max(Date.parse(entry.started_at), period.start.getTime())
+  const end = Math.min(endedAt, now.getTime(), period.end.getTime())
+  return start < end ? { start: new Date(start), end: new Date(end) } : null
 }
 
 /**
@@ -79,6 +102,11 @@ export function clipEntry(
  * @throws {RangeError} `ms` が有限の数でないとき
  */
 export function formatDuration(ms: number): string {
-  void ms
-  throw new Error('not implemented')
+  if (!Number.isFinite(ms)) {
+    throw new RangeError(`長さが有限の数ではありません: ${ms}`)
+  }
+  const total = Math.floor(Math.abs(ms) / MS_PER_MINUTE)
+  const sign = ms < 0 && total > 0 ? '-' : ''
+  const minutes = String(total % 60).padStart(2, '0')
+  return `${sign}${Math.floor(total / 60)}:${minutes}`
 }
