@@ -14,6 +14,12 @@ export type CategoryGridProps = {
   /** true の間は、すべてのボタンを押せない */
   disabled: boolean
   onSelect: (category: Category) => void
+  /**
+   * ボタンを `LONG_PRESS_MS` 押し続けたときに呼ぶ（SPEC 4.3）。このときは、指を離しても onSelect を呼ばない。
+   * 押した位置から `LONG_PRESS_MOVE_TOLERANCE_PX` を超えて動いた、pointercancel・pointerleave が起きた、
+   * `disabled` が true の場合は呼ばない。ボタンの contextmenu は抑止する。
+   */
+  onLongPress?: (category: Category) => void
 }
 
 /** 分類ごと（有意義 → 中立 → 無駄）に見出しを付け、2列で並べるカテゴリボタン（SPEC 5.2） */
