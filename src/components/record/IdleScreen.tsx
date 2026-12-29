@@ -4,9 +4,13 @@ import type { Category, StudyTopic } from '../../../shared/types'
 import { useCategories } from '../../hooks/useCategories'
 import { ApiClientError, apiFetch } from '../../lib/apiClient'
 import { formatLocalDate } from '../../lib/date'
+import type { ValidCategoryInput } from '../../../shared/validation'
+import { AddCategoryModal } from './AddCategoryModal'
+import { ArchiveConfirmDialog } from './ArchiveConfirmDialog'
 import { CategoryGrid } from './CategoryGrid'
 import { StudyTopicSheet } from './StudyTopicSheet'
 import { TimeAdjustChips, type MinutesAgo } from './TimeAdjustChips'
+import { toStartedAt, useStartEntry } from './useStartEntry'
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 
@@ -20,49 +24,92 @@ export type IdleScreenProps = {
  * 今日の日付、開始時刻の微調整チップ、分類ごとのカテゴリボタン、「今日の記録を見る」リンクを表示し、
  * タップで打刻を開始する。
  * 学習内容が必須のカテゴリは、学習内容の選択シートで学習内容をタップすると開始する。
+ * 「＋ カテゴリを追加」で追加して開始し、カテゴリボタンの長押しで確認のうえアーカイブする（SPEC 4.3）。
  */
 export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
   const categories = useCategories()
   const [minutesAgo, setMinutesAgo] = useState<MinutesAgo>(0)
-  const [isStarting, setIsStarting] = useState(false)
-  const [startError, setStartError] = useState<string | null>(null)
+  const { isStarting, startError, clearStartError, start } = useStartEntry(onStarted)
   /** 学習内容の選択中のカテゴリ。null の間はシートを閉じている */
   const [topicCategory, setTopicCategory] = useState<Category | null>(null)
+  const [isAddOpen, setIsAddOpen] = useState(false)
+  /** 追加を始めてから、開始が終わるまで true */
+  const [isAdding, setIsAdding] = useState(false)
+  const [addError, setAddError] = useState<string | null>(null)
+  /** アーカイブの確認中のカテゴリ。null の間は確認を閉じている */
+  const [archiveTarget, setArchiveTarget] = useState<Category | null>(null)
+  const [isArchiving, setIsArchiving] = useState(false)
+  const [archiveError, setArchiveError] = useState<string | null>(null)
   const today = new Date()
 
   function selectCategory(category: Category) {
     if (!category.requires_topic) {
-      void start(category)
+      void startCategory(category)
       return
     }
-    setStartError(null)
+    clearStartError()
     setTopicCategory(category)
   }
 
+  async function startCategory(category: Category, topic?: StudyTopic) {
+    const started = await start({
+      category_id: category.id,
+      study_topic_id: topic?.id,
+      started_at: toStartedAt(minutesAgo),
+    })
+    if (started) setTopicCategory(null)
+  }
+
   function closeSheet() {
-    setStartError(null)
+    clearStartError()
     setTopicCategory(null)
   }
 
-  async function start(category: Category, topic?: StudyTopic) {
-    setStartError(null)
-    setIsStarting(true)
-    // 「今」は started_at を送らず、サーバーの現在時刻にする。何分前かはタップした時点が基準
-    const startedAt =
-      minutesAgo === 0 ? undefined : new Date(Date.now() - minutesAgo * 60_000).toISOString()
+  function openAddModal() {
+    clearStartError()
+    setAddError(null)
+    setIsAddOpen(true)
+  }
+
+  async function addAndStart(input: ValidCategoryInput) {
+    setAddError(null)
+    setIsAdding(true)
+    // 追加の応答を待つ時間は含めず、押した時点を基準にする
+    const startedAt = toStartedAt(minutesAgo)
     try {
-      await apiFetch('/api/entries/start', {
-        method: 'POST',
-        body: { category_id: category.id, study_topic_id: topic?.id, started_at: startedAt },
-      })
-      // 進行中の記録を取り直し終わるまで、ボタンを押せないままにする
-      await onStarted()
-      setTopicCategory(null)
+      const category = await apiFetch<Category>('/api/categories', { method: 'POST', body: input })
+      // 開始に失敗しても、追加したカテゴリのボタンから開始し直せるようにする（二重の追加を防ぐ）
+      void categories.refetch()
+      await start({ category_id: category.id, started_at: startedAt })
+      setIsAddOpen(false)
     } catch (e) {
       if (!(e instanceof ApiClientError)) throw e
-      setStartError(e.message)
+      setAddError(e.message)
     } finally {
-      setIsStarting(false)
+      setIsAdding(false)
+    }
+  }
+
+  function openArchiveConfirm(category: Category) {
+    setArchiveError(null)
+    setArchiveTarget(category)
+  }
+
+  async function archive(category: Category) {
+    setArchiveError(null)
+    setIsArchiving(true)
+    try {
+      await apiFetch(`/api/categories/${category.id}`, {
+        method: 'PATCH',
+        body: { is_archived: true },
+      })
+      await categories.refetch()
+      setArchiveTarget(null)
+    } catch (e) {
+      if (!(e instanceof ApiClientError)) throw e
+      setArchiveError(e.message)
+    } finally {
+      setIsArchiving(false)
     }
   }
 
@@ -75,12 +122,25 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
       <div className="mt-auto flex flex-col gap-4">
         <TimeAdjustChips label="開始時刻" value={minutesAgo} onChange={setMinutesAgo} />
         {categories.data ? (
-          <CategoryGrid
-            categories={categories.data}
-            disabled={isStarting}
-            onSelect={selectCategory}
-          />
-        ) : categories.error ? (
+          <>
+            <CategoryGrid
+              categories={categories.data}
+              disabled={isStarting || isAdding}
+              onSelect={selectCategory}
+              onLongPress={openArchiveConfirm}
+            />
+            <button
+              type="button"
+              disabled={isStarting || isAdding}
+              onClick={openAddModal}
+              className="min-h-12 rounded-lg border border-dashed border-gray-300 text-gray-600 disabled:opacity-50"
+            >
+              ＋ カテゴリを追加
+            </button>
+          </>
+        ) : null}
+        {/* 取り直しに失敗したときは、前の一覧を残したまま表示する */}
+        {categories.error ? (
           <div className="flex flex-col gap-2">
             <p role="alert" className="text-sm text-red-600">
               {categories.error.message}
@@ -93,9 +153,9 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
               再試行
             </button>
           </div>
-        ) : (
+        ) : !categories.data ? (
           <p className="text-center text-gray-500">読み込み中</p>
-        )}
+        ) : null}
         <Link
           to={`/summary/day/${formatLocalDate(today)}`}
           className="py-3 text-center text-blue-600 underline"
@@ -113,8 +173,25 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
         <StudyTopicSheet
           disabled={isStarting}
           startError={startError}
-          onSelect={(topic) => void start(topicCategory, topic)}
+          onSelect={(topic) => void startCategory(topicCategory, topic)}
           onClose={closeSheet}
+        />
+      ) : null}
+      {isAddOpen ? (
+        <AddCategoryModal
+          disabled={isAdding}
+          errorMessage={addError}
+          onSubmit={(input) => void addAndStart(input)}
+          onClose={() => setIsAddOpen(false)}
+        />
+      ) : null}
+      {archiveTarget ? (
+        <ArchiveConfirmDialog
+          category={archiveTarget}
+          disabled={isArchiving}
+          errorMessage={archiveError}
+          onConfirm={() => void archive(archiveTarget)}
+          onCancel={() => setArchiveTarget(null)}
         />
       ) : null}
     </div>
