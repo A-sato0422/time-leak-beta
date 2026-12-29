@@ -158,6 +158,15 @@ describe('RunningScreen（進行中画面）', () => {
       await advance(1000)
       expectElapsed('1:30:01')
     })
+    it('時計だけを進めてタイマーを進めず、visibilitychange を発火すると経過時間が更新される（バックグラウンド復帰）', () => {
+      renderWithFakeTimers('2026-10-18T11:00:00+09:00')
+      expectElapsed('1:00:00')
+      vi.setSystemTime(new Date('2026-10-18T12:30:00+09:00'))
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expectElapsed('1:30:00')
+    })
     // SPEC 3章「日付をまたぐ記録」
     it('前日 23:30 開始の記録を 00:15 に表示すると「0:45:00」になる', () => {
       vi.setSystemTime(new Date('2026-10-19T00:15:00+09:00'))
