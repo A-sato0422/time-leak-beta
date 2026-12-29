@@ -1,10 +1,12 @@
-import { useId, type ReactElement } from 'react'
+import { useId, type ReactElement, type ReactNode } from 'react'
 import type { Breakdown, KindTotals } from '../../lib/aggregate'
 import { formatDuration } from '../../lib/date'
 
 export type BreakdownSectionsProps = {
   /** `summarizeDay`（T23 では `summarizeWeek`）の内訳 */
   breakdown: Breakdown
+  /** 「無駄時間の内訳」の末尾に表示する内容（週ビューの前週比） */
+  wasteFooter?: ReactNode
 }
 
 /** 分類別の合計の行。この順に表示する */
@@ -31,7 +33,10 @@ type Row = {
  * - 「無駄時間の内訳」：`breakdown.waste`。空なら「記録はありません」
  * - 「自己学習の内訳」：`breakdown.topics`。空なら「記録はありません」
  */
-export function BreakdownSections({ breakdown }: BreakdownSectionsProps): ReactElement {
+export function BreakdownSections({
+  breakdown,
+  wasteFooter,
+}: BreakdownSectionsProps): ReactElement {
   const { kinds, waste, topics } = breakdown
   return (
     <div className="flex flex-col gap-4">
@@ -42,6 +47,7 @@ export function BreakdownSections({ breakdown }: BreakdownSectionsProps): ReactE
       <Section
         title="無駄時間の内訳"
         rows={waste.map(({ category, ms }) => ({ ...pick(category), ms }))}
+        footer={wasteFooter}
       />
       <Section
         title="自己学習の内訳"
@@ -55,7 +61,7 @@ function pick({ id, name, color }: { id: string; name: string; color: string }) 
   return { id, name, color }
 }
 
-function Section({ title, rows }: { title: string; rows: Row[] }) {
+function Section({ title, rows, footer }: { title: string; rows: Row[]; footer?: ReactNode }) {
   const headingId = useId()
   return (
     <section aria-labelledby={headingId}>
@@ -81,6 +87,7 @@ function Section({ title, rows }: { title: string; rows: Row[] }) {
           ))}
         </ul>
       )}
+      {footer}
     </section>
   )
 }
