@@ -1,6 +1,7 @@
-import type { ReactElement } from 'react'
-import { Route, Routes, useMatch } from 'react-router'
+import { useEffect, type ReactElement } from 'react'
+import { Route, Routes, useMatch, useNavigate } from 'react-router'
 import { BottomTabBar } from './components/BottomTabBar'
+import { setUnauthorizedHandler } from './lib/apiClient'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { RecordPage } from './pages/RecordPage'
 import { SetupPage } from './pages/SetupPage'
@@ -17,6 +18,10 @@ import { WeekView } from './pages/summary/WeekView'
  */
 export function AppRoutes(): ReactElement {
   const isSetup = useMatch('/setup') !== null
+  const navigate = useNavigate()
+
+  // API が 401 を返したら合言葉の入力へ移動する（SPEC 5.8）
+  useEffect(() => setUnauthorizedHandler(() => navigate('/setup', { replace: true })), [navigate])
 
   return (
     <div className="flex min-h-dvh flex-col">
