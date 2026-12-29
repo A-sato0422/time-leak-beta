@@ -39,6 +39,7 @@ export type EntrySheetProps = {
  * - 入力欄：「カテゴリ」「学習内容」（学習内容が必須のカテゴリのときだけ）「開始日時」
  *   「終了日時」（`endedAt` が null でないときだけ）。日時は `datetime-local`。
  * - カテゴリの選択肢は、アーカイブ済みでないものと、初期値のカテゴリ。順は `categories` のまま。
+ *   初期値のカテゴリが ''（追加）なら、先頭に「選択してください」を出す。
  * - 学習内容は自動で選ばず、未選択（値は ''）の状態を持つ。
  * - `errorMessage` は `role="alert"` の要素に表示する。`conflicts` は1件を1つの listitem にする。
  */
@@ -92,6 +93,7 @@ export function EntrySheet({
               onChange={(e) => update({ categoryId: e.target.value })}
               className={FIELD_CLASS}
             >
+              {initialValues.categoryId === '' ? <option value="">選択してください</option> : null}
               {options.map((category) => (
                 <option key={category.id} value={category.id}>
                   {category.name}

@@ -3,6 +3,7 @@
  */
 import type { Category, StudyTopic, TimeEntry } from '../../../shared/types'
 import { formatLocalDate, getDayRange } from '../../lib/date'
+import type { ConflictRow } from './EntrySheet'
 
 /** これより短い未記録は行にしない */
 const MIN_GAP_MS = 60 * 1000
@@ -105,6 +106,23 @@ export function formatRowTime(at: Date, date: string, edge: 'start' | 'end'): st
   if (formatLocalDate(at) === date) return time
   if (edge === 'end' && at.getTime() === getDayRange(date).end.getTime()) return '24:00'
   return `${at.getMonth() + 1}/${at.getDate()} ${time}`
+}
+
+/**
+ * 409 で重なっている記録を、シート内の表示用の行にする（SPEC 5.7）。
+ *
+ * @param date 対象日（`YYYY-MM-DD`）
+ */
+export function toConflictRow(entry: TimeEntry, categories: Category[], date: string): ConflictRow {
+  const start = formatRowTime(new Date(entry.started_at), date, 'start')
+  const end =
+    entry.ended_at === null ? '進行中' : formatRowTime(new Date(entry.ended_at), date, 'end')
+  return {
+    id: entry.id,
+    // 画面を開いたあとに別の端末で追加されたカテゴリは、一覧にない
+    categoryName: categories.find((c) => c.id === entry.category_id)?.name ?? '不明なカテゴリ',
+    time: `${start}〜${end}`,
+  }
 }
 
 function pad(value: number): string {

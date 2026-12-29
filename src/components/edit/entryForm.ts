@@ -101,8 +101,12 @@ export type EntryCreateResult = { ok: true; body: EntryCreate } | { ok: false; m
  * `categoryId` と `studyTopicId` は ''（未選択）。日時は端末の時刻の分単位（秒以下は切り捨て）。
  */
 export function toNewEntryFormValues(gap: Period): EntryFormValues {
-  void gap
-  throw new Error('not implemented')
+  return {
+    categoryId: '',
+    studyTopicId: '',
+    startedAt: toLocalInputValue(gap.start.toISOString()),
+    endedAt: toLocalInputValue(gap.end.toISOString()),
+  }
 }
 
 /**
@@ -126,6 +130,29 @@ export function buildEntryCreate(
   values: EntryFormValues,
   category: Pick<Category, 'requires_topic'> | undefined,
 ): EntryCreateResult {
-  void [gap, values, category]
-  throw new Error('not implemented')
+  if (!category) return { ok: false, message: 'カテゴリを選択してください' }
+  const initial = toNewEntryFormValues(gap)
+  // 変えていない日時は、分に丸める前の時刻を使う
+  const startedAt = values.startedAt === initial.startedAt ? gap.start : new Date(values.startedAt)
+  if (Number.isNaN(startedAt.getTime())) {
+    return { ok: false, message: '開始日時が正しくありません' }
+  }
+  // 追加する記録は進行中にできないため、null（欄なし）も空欄として扱う
+  const endedAt = values.endedAt === initial.endedAt ? gap.end : new Date(values.endedAt ?? '')
+  if (Number.isNaN(endedAt.getTime())) {
+    return { ok: false, message: '終了日時が正しくありません' }
+  }
+  if (category.requires_topic && values.studyTopicId === '') {
+    return { ok: false, message: '学習内容を選択してください' }
+  }
+
+  return {
+    ok: true,
+    body: {
+      category_id: values.categoryId,
+      ...(category.requires_topic ? { study_topic_id: values.studyTopicId } : {}),
+      started_at: startedAt.toISOString(),
+      ended_at: endedAt.toISOString(),
+    },
+  }
 }
