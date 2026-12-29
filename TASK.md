@@ -143,7 +143,7 @@ T11 まで完了（`main` にマージ済み）。次は T12。ユーザーの�
   - 完了条件：ヘッダーの付与、401 での遷移、合言葉の保存と疎通確認のテストが通る。
   - 対象：`src/lib/apiClient.ts`、`src/pages/SetupPage.tsx`
 
-- [ ] **T12 データ取得フック**
+- [x] **T12 データ取得フック**
   - フロー：軽量
   - 内容：`useCategories`・`useStudyTopics`・`useCurrentEntry` を作成する（取得、再取得、エラー状態）。
   - 完了条件：fetch をモックしたフックのテストが通る。
