@@ -110,3 +110,25 @@ export function formatDuration(ms: number): string {
   const minutes = String(total % 60).padStart(2, '0')
   return `${sign}${Math.floor(total / 60)}:${minutes}`
 }
+
+/**
+ * 経過時間を `H:MM:SS` で表示する（SPEC 5.3）。
+ * 1秒未満は切り捨て、時は24以上もそのまま表示する。負の値（端末の時計の遅れ）は `0:00:00`。
+ *
+ * @param ms 長さ（ミリ秒）
+ */
+export function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const minutes = String(Math.floor(total / 60) % 60).padStart(2, '0')
+  const seconds = String(total % 60).padStart(2, '0')
+  return `${Math.floor(total / 3600)}:${minutes}:${seconds}`
+}
+
+/** 進行中の記録の開始時刻の表示。`開始 HH:mm`、開始日が今日でなければ `開始 M月D日 HH:mm` */
+export function formatStartedAt(startedAt: Date, now: Date): string {
+  const time = [startedAt.getHours(), startedAt.getMinutes()]
+    .map((value) => String(value).padStart(2, '0'))
+    .join(':')
+  if (formatLocalDate(startedAt) === formatLocalDate(now)) return `開始 ${time}`
+  return `開始 ${startedAt.getMonth() + 1}月${startedAt.getDate()}日 ${time}`
+}
