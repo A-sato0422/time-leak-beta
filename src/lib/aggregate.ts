@@ -360,3 +360,33 @@ export function summarizeWeek(input: WeekSummaryInput): WeekSummary {
     wasteDiffMs: breakdown.kinds.waste - previous.kinds.waste,
   }
 }
+
+/** 履歴の1週分（SPEC 5.6「各週」） */
+export type HistoryWeek = Pick<GoalProgress, 'totalMs' | 'targetMs' | 'rate' | 'achieved'> & {
+  /** 週の月曜日（`YYYY-MM-DD`）。週をタップしたときの移動先（SPEC 5.1 の `:monday`） */
+  monday: string
+  /** 週の日曜日（`YYYY-MM-DD`）。期間の表示に使う */
+  sunday: string
+}
+
+export type HistorySummaryInput = {
+  /** 全期間の記録。順序は問わない */
+  entries: TimeEntry[]
+  /** アーカイブ済みも含むすべてのカテゴリ */
+  categories: Category[]
+  now: Date
+}
+
+/**
+ * 記録がある最初の週から今週までを、新しい順に返す（SPEC 5.6、6）。
+ *
+ * - 最初の週は、開始が最も早い記録の週（分類やカテゴリを問わない）。今週より後にはしない。
+ * - 記録がない週も合計 0 で含める。記録が1件もなければ `[]`。
+ * - 合計は `counts_toward_goal` のカテゴリの記録を、週の範囲と現在時刻で切り取って足す。
+ *
+ * @throws {Error} 今週までに含まれる記録の `category_id` が一覧にないとき
+ */
+export function summarizeHistory(input: HistorySummaryInput): HistoryWeek[] {
+  void input
+  throw new Error('not implemented')
+}
