@@ -6,6 +6,11 @@ import type { TimeEntry } from '../../shared/types'
 /** 合言葉を保存する localStorage のキー（SPEC 5.8） */
 export const APP_SECRET_STORAGE_KEY = 'time-leak:app-secret'
 
+const UNKNOWN_MESSAGE = 'サーバーから想定外の応答がありました'
+const NETWORK_MESSAGE = '通信できませんでした。通信状況を確認して、もう一度お試しください'
+
+let unauthorizedHandler: (() => void) | null = null
+
 export type ApiRequestOptions = {
   /** 省略時は 'GET' */
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
@@ -39,7 +44,10 @@ export class ApiClientError extends Error {
     conflicts?: readonly TimeEntry[]
   }) {
     super(params.message)
-    throw new Error('not implemented')
+    this.name = 'ApiClientError'
+    this.status = params.status
+    this.code = params.code
+    this.conflicts = params.conflicts ?? []
   }
 }
 
@@ -54,10 +62,58 @@ export class ApiClientError extends Error {
  *
  * @param path 例：'/api/entries'
  */
-export function apiFetch<T>(path: string, options?: ApiRequestOptions): Promise<T> {
-  void path
-  void options
-  throw new Error('not implemented')
+export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const { method = 'GET', query, body, secret } = options
+  const url = query ? `${path}?${new URLSearchParams(query)}` : path
+
+  const headers: Record<string, string> = {}
+  const appSecret = secret ?? localStorage.getItem(APP_SECRET_STORAGE_KEY)
+  if (appSecret) headers['x-app-secret'] = appSecret
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+
+  let response: Response
+  let text = ''
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    // 本文を読む前に呼び、本文の受信に失敗した 401 でも合言葉の入力へ移動できるようにする
+    if (response.status === 401) unauthorizedHandler?.()
+    if (response.status !== 204) text = await response.text()
+  } catch {
+    throw new ApiClientError({ status: null, code: 'NETWORK_ERROR', message: NETWORK_MESSAGE })
+  }
+
+  if (response.status === 204) return undefined as T
+
+  const parsed = parseJson(text)
+  if (response.ok && parsed !== undefined) return parsed as T
+  throw toApiError(response.status, parsed)
+}
+
+/** JSON でなければ undefined を返す（JSON の値は undefined にならないので区別できる） */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+/** エラーの本文（SPEC 8.1 の形式）を ApiClientError にする */
+function toApiError(status: number, body: unknown): ApiClientError {
+  const error = (body as { error?: Record<string, unknown> } | null | undefined)?.error
+  if (typeof error?.code !== 'string' || typeof error.message !== 'string') {
+    return new ApiClientError({ status, code: 'UNKNOWN_ERROR', message: UNKNOWN_MESSAGE })
+  }
+  return new ApiClientError({
+    status,
+    code: error.code,
+    message: error.message,
+    conflicts: Array.isArray(error.conflicts) ? (error.conflicts as TimeEntry[]) : [],
+  })
 }
 
 /**
@@ -65,6 +121,9 @@ export function apiFetch<T>(path: string, options?: ApiRequestOptions): Promise<
  * 戻り値の関数を呼ぶと登録を解除する（`useEffect` の後片付けで使う）。
  */
 export function setUnauthorizedHandler(handler: () => void): () => void {
-  void handler
-  throw new Error('not implemented')
+  unauthorizedHandler = handler
+  return () => {
+    // あとから登録された別の処理は解除しない
+    if (unauthorizedHandler === handler) unauthorizedHandler = null
+  }
 }
