@@ -130,7 +130,7 @@ function expectSpan(item: HTMLElement, startHour: number, endHour: number) {
 
 function expectHeadingAndDate(date: string) {
   expect(screen.getByRole('heading', { name: '集計タブ：日' })).toBeInTheDocument()
-  expect(screen.getByText(new RegExp(date))).toBeInTheDocument()
+  expect(screen.getByText(new RegExp(`対象日：${date}`))).toBeInTheDocument()
 }
 
 function editLink() {
