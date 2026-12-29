@@ -1,6 +1,17 @@
 /**
  * 打刻の開始（SPEC 8.2、3章、4.4）。
  */
+import {
+  checkEntryInput,
+  fetchEntriesEndingAfter,
+  findConflict,
+  isConflictViolation,
+  toInputObject,
+  validationError,
+  violationResponse,
+} from '../../server/entries.js'
+import { handleRequest, readJsonBody } from '../../server/handler.js'
+import { createSupabaseClient } from '../../server/supabase.js'
 
 /**
  * POST /api/entries/start：進行中の記録を作成し、作成した `TimeEntry` を返す（201）。
@@ -23,7 +34,31 @@
  *     なければ OVERLAP（`conflicts` は `findOverlaps` の結果）。
  *   - `conflicts` が0件なら省略してよい。
  */
-export async function POST(request: Request): Promise<Response> {
-  void request
-  throw new Error('not implemented')
+export function POST(request: Request): Promise<Response> {
+  return handleRequest(request, async () => {
+    const body = await readJsonBody(request)
+    const object = body.ok ? toInputObject(body.value) : body
+    if (!object.ok) return validationError(object.message)
+
+    const now = new Date()
+    const { category_id, study_topic_id, started_at = now.toISOString() } = object.value
+    const supabase = createSupabaseClient()
+    const input = await checkEntryInput(
+      supabase,
+      { category_id, study_topic_id, started_at, ended_at: null },
+      now,
+    )
+    if (!input.ok) return validationError(input.message)
+
+    const fetchEntries = () => fetchEntriesEndingAfter(supabase, input.value.started_at)
+    const conflict = findConflict(input.value, await fetchEntries())
+    if (conflict) return conflict
+
+    const created = await supabase.from('time_entries').insert(input.value).select().single()
+    if (created.error) {
+      if (!isConflictViolation(created.error.code)) throw created.error
+      return violationResponse(created.error.code, input.value, await fetchEntries())
+    }
+    return Response.json(created.data, { status: 201 })
+  })
 }
