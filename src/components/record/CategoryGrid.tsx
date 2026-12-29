@@ -1,5 +1,6 @@
-import type { ReactElement } from 'react'
+import { useCallback, useEffect, useRef, type PointerEvent, type ReactElement } from 'react'
 import type { Category, Kind } from '../../../shared/types'
+import { LONG_PRESS_MOVE_TOLERANCE_PX, LONG_PRESS_MS } from '../../constants/categories'
 
 /** 見出しを並べる順（SPEC 5.2） */
 const GROUPS: readonly { kind: Kind; title: string }[] = [
@@ -23,7 +24,12 @@ export type CategoryGridProps = {
 }
 
 /** 分類ごと（有意義 → 中立 → 無駄）に見出しを付け、2列で並べるカテゴリボタン（SPEC 5.2） */
-export function CategoryGrid({ categories, disabled, onSelect }: CategoryGridProps): ReactElement {
+export function CategoryGrid({
+  categories,
+  disabled,
+  onSelect,
+  onLongPress,
+}: CategoryGridProps): ReactElement {
   return (
     <div className="flex flex-col gap-4">
       {GROUPS.map(({ kind, title }) => {
@@ -37,21 +43,73 @@ export function CategoryGrid({ categories, disabled, onSelect }: CategoryGridPro
             </h2>
             <div className="grid grid-cols-2 gap-2">
               {items.map((category) => (
-                <button
+                <CategoryButton
                   key={category.id}
-                  type="button"
+                  category={category}
                   disabled={disabled}
-                  onClick={() => onSelect(category)}
-                  style={{ borderColor: category.color }}
-                  className="min-h-14 rounded-lg border-2 px-2 py-2 font-bold break-words active:bg-gray-100 disabled:opacity-50"
-                >
-                  {category.name}
-                </button>
+                  onSelect={onSelect}
+                  onLongPress={onLongPress}
+                />
               ))}
             </div>
           </section>
         )
       })}
     </div>
+  )
+}
+
+type CategoryButtonProps = Pick<CategoryGridProps, 'disabled' | 'onSelect' | 'onLongPress'> & {
+  category: Category
+}
+
+/** タップで onSelect、長押しで onLongPress を呼ぶボタン */
+function CategoryButton({ category, disabled, onSelect, onLongPress }: CategoryButtonProps) {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const origin = useRef({ x: 0, y: 0 })
+  /** 長押しが成立したら true。指を離したときの click を無視する */
+  const longPressed = useRef(false)
+
+  const cancel = useCallback(() => clearTimeout(timer.current), [])
+  // 押している間に disabled が変わったときと、ボタンが消えるときは、長押しを取り消す
+  useEffect(() => cancel, [disabled, cancel])
+
+  function handlePointerDown(event: PointerEvent) {
+    cancel()
+    longPressed.current = false
+    if (disabled || !onLongPress || event.button !== 0) return
+    origin.current = { x: event.clientX, y: event.clientY }
+    timer.current = setTimeout(() => {
+      longPressed.current = true
+      onLongPress(category)
+    }, LONG_PRESS_MS)
+  }
+
+  function handlePointerMove(event: PointerEvent) {
+    const distance = Math.hypot(event.clientX - origin.current.x, event.clientY - origin.current.y)
+    if (distance > LONG_PRESS_MOVE_TOLERANCE_PX) cancel()
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={cancel}
+      onPointerCancel={cancel}
+      onPointerLeave={cancel}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => {
+        // detail が 0 の click はキーボード操作なので、無視しない
+        if (longPressed.current && e.detail !== 0) return
+        onSelect(category)
+      }}
+      style={{ borderColor: category.color }}
+      // 長押しで、iOS の文字選択と吹き出しが出ないようにする
+      className="min-h-14 rounded-lg border-2 px-2 py-2 font-bold break-words select-none [-webkit-touch-callout:none] active:bg-gray-100 disabled:opacity-50"
+    >
+      {category.name}
+    </button>
   )
 }
