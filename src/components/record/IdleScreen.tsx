@@ -10,7 +10,7 @@ import { ArchiveConfirmDialog } from './ArchiveConfirmDialog'
 import { CategoryGrid } from './CategoryGrid'
 import { StudyTopicSheet } from './StudyTopicSheet'
 import { TimeAdjustChips, type MinutesAgo } from './TimeAdjustChips'
-import { toStartedAt, useStartEntry } from './useStartEntry'
+import { toAdjustedTime, useStartEntry } from './useStartEntry'
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 
@@ -31,10 +31,13 @@ export type IdleScreenProps = {
  * 学習内容が必須のカテゴリは、学習内容の選択シートで学習内容をタップすると開始する。
  * 「＋ カテゴリを追加」で追加して開始し、カテゴリボタンの長押しで確認のうえアーカイブする（SPEC 4.3）。
  */
-export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
+export function IdleScreen({ onStarted, onAlreadyRunning }: IdleScreenProps): ReactElement {
   const categories = useCategories()
   const [minutesAgo, setMinutesAgo] = useState<MinutesAgo>(0)
-  const { isStarting, startError, clearStartError, start } = useStartEntry(onStarted)
+  const { isStarting, startError, clearStartError, start } = useStartEntry(
+    onStarted,
+    onAlreadyRunning,
+  )
   /** 学習内容の選択中のカテゴリ。null の間はシートを閉じている */
   const [topicCategory, setTopicCategory] = useState<Category | null>(null)
   const [isAddOpen, setIsAddOpen] = useState(false)
@@ -60,7 +63,7 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
     const started = await start({
       category_id: category.id,
       study_topic_id: topic?.id,
-      started_at: toStartedAt(minutesAgo),
+      started_at: toAdjustedTime(minutesAgo),
     })
     if (started) setTopicCategory(null)
   }
@@ -80,7 +83,7 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
     setAddError(null)
     setIsAdding(true)
     // 追加の応答を待つ時間は含めず、押した時点を基準にする
-    const startedAt = toStartedAt(minutesAgo)
+    const startedAt = toAdjustedTime(minutesAgo)
     try {
       const category = await apiFetch<Category>('/api/categories', { method: 'POST', body: input })
       // 開始に失敗しても、追加したカテゴリのボタンから開始し直せるようにする（二重の追加を防ぐ）
