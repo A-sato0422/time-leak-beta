@@ -100,6 +100,10 @@ function CategoryButton({ category, disabled, onSelect, onLongPress }: CategoryB
       onPointerCancel={cancel}
       onPointerLeave={cancel}
       onContextMenu={(e) => e.preventDefault()}
+      // 長押し後に指を離した位置の click が、重なった確認ダイアログに届かないようにする
+      onTouchEnd={(e) => {
+        if (longPressed.current) e.preventDefault()
+      }}
       onClick={(e) => {
         // detail が 0 の click はキーボード操作なので、無視しない
         if (longPressed.current && e.detail !== 0) return
