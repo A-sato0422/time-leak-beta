@@ -3,7 +3,8 @@
  * 時間の長さはすべてミリ秒。表示は `formatDuration`（`./date`）で行う。
  */
 import type { Category, Kind, StudyTopic, TimeEntry } from '../../shared/types'
-import { clipEntry, getDayRange } from './date'
+import { WEEKLY_GOAL_HOURS } from '../constants/goals'
+import { clipEntry, formatLocalDate, getDayRange, getMonday, getWeekRange } from './date'
 import type { Period } from './date'
 
 /** 分類別の合計と未記録（SPEC 5.4「分類別の合計」、5.5） */
@@ -274,6 +275,64 @@ export type WeekSummaryInput = {
   now: Date
 }
 
+const MS_PER_HOUR = 60 * 60 * 1000
+
+/** 学習内容なしは、同じカテゴリの学習内容がある段より後に置く */
+function topicOrder(topic: StudyTopic | null): number {
+  return topic ? topic.sort_order : Number.POSITIVE_INFINITY
+}
+
+/** `resolveRecords` の結果を、カテゴリと学習内容の組ごとに合計して積み上げの順で返す */
+function toStacks(records: ResolvedRecord[]): StackItem[] {
+  const stacks = new Map<string, StackItem>()
+  for (const { category, topic, start, end } of records) {
+    const key = `${category.id}/${topic?.id ?? ''}`
+    stacks.set(key, {
+      category,
+      topic,
+      color: topic?.color ?? category.color,
+      ms: (stacks.get(key)?.ms ?? 0) + (end.getTime() - start.getTime()),
+    })
+  }
+  return [...stacks.values()].sort(
+    (a, b) =>
+      a.category.sort_order - b.category.sort_order || topicOrder(a.topic) - topicOrder(b.topic),
+  )
+}
+
+/** `monday` から始まる7日分の日付 */
+function getWeekDates(monday: string): string[] {
+  const dates = [monday]
+  while (dates.length < 7) {
+    // 日の範囲の終わりは翌日の 0:00
+    dates.push(formatLocalDate(getDayRange(dates[dates.length - 1]).end))
+  }
+  return dates
+}
+
+/** 週全体のカテゴリ別の合計から、週目標の進捗を作る */
+function toGoalProgress(totals: CategoryTotal[], categories: Category[]): GoalProgress {
+  const goalCategories = categories
+    .filter((category) => category.counts_toward_goal)
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .flatMap((category) => {
+      const total = totals.find((candidate) => candidate.category.id === category.id)
+      // アーカイブ済みは、時間があるときのみ含める
+      if (!total && category.is_archived) return []
+      return [{ category, ms: total?.ms ?? 0 }]
+    })
+  const totalMs = goalCategories.reduce((sum, { ms }) => sum + ms, 0)
+  const targetMs = WEEKLY_GOAL_HOURS * MS_PER_HOUR
+
+  return {
+    totalMs,
+    targetMs,
+    rate: totalMs / targetMs,
+    achieved: totalMs >= targetMs,
+    categories: goalCategories,
+  }
+}
+
 /**
  * 1週間分を集計する（SPEC 5.5、6）。
  *
@@ -281,6 +340,23 @@ export type WeekSummaryInput = {
  * @throws {Error} この週か前週に含まれる記録の `category_id`・`study_topic_id` が一覧にないとき
  */
 export function summarizeWeek(input: WeekSummaryInput): WeekSummary {
-  void input
-  throw new Error('not implemented')
+  const { date, categories, now } = input
+  const monday = getMonday(date)
+  const period = getWeekRange(monday)
+  const breakdown = toBreakdown(resolveRecords(period, input), period, now)
+
+  // この週の開始の直前は、前週に含まれる
+  const previousPeriod = getWeekRange(formatLocalDate(new Date(period.start.getTime() - 1)))
+  const previous = toBreakdown(resolveRecords(previousPeriod, input), previousPeriod, now)
+
+  return {
+    monday,
+    ...breakdown,
+    days: getWeekDates(monday).map((day) => ({
+      date: day,
+      stacks: toStacks(resolveRecords(getDayRange(day), input)),
+    })),
+    goal: toGoalProgress(breakdown.categories, categories),
+    wasteDiffMs: breakdown.kinds.waste - previous.kinds.waste,
+  }
 }
