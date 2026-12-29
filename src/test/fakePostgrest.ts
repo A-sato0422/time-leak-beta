@@ -6,9 +6,11 @@
  * 実際の Supabase には接続しない。
  *
  * 対応する範囲と決まり：
- * - URL のクエリと Prefer / Accept ヘッダーを解釈する。今対応しているのは GET / POST / PATCH、select（列の指定）、
- *   order、limit、eq / lt / lte / gt / gte / is.null / or（入れ子の and・or は未対応）、
- *   return=representation、単一オブジェクトでの返却（0件・複数件は 406 PGRST116）。DELETE は T10 で足す。
+ * - URL のクエリと Prefer / Accept ヘッダーを解釈する。今対応しているのは GET / POST / PATCH / DELETE、select（列の指定）、
+ *   order、limit、offset、eq / lt / lte / gt / gte / is.null / or（入れ子の and・or は未対応）、
+ *   return=representation、単一オブジェクトでの返却（0件・複数件は 406 PGRST116）。
+ * - 本物（Supabase の Max Rows）と同じく、GET が1回で返すのは最大1000件。limit で大きい値を指定しても超えない。
+ *   続きは offset（supabase-js の `range`）で取る。
  * - 制約（進行中の2件目、時間の重なりなど）は判定しない。制約違反は `failOn` で起こし、
  *   同時の操作で行が増えた・変わった状況は `before` で作る。
  * - POST の本文はオブジェクトと配列（`insert([{...}])` の形）の両方を受け付け、`columns` パラメーターにも対応する。
@@ -20,7 +22,7 @@
  * - 日時は文字列ではなく瞬間で比較し、timestamptz は本物と同じ +00:00 の表記で返す。
  * - uuid の比較は大文字・小文字を区別しない。
  * - 本物と同じ制約エラーを返す。今あるのは型に合わない値（400、22P02 など）、必須の列の
- *   null（400、23502）、条件のない更新（400、21000）。
+ *   null（400、23502）、条件のない更新・削除（400、21000）。
  * - 接続先が FAKE_SUPABASE_ENV と違うリクエスト、未対応のクエリ・ヘッダー、実在しない列（select・order・条件・
  *   本文・columns）は、内容を `unsupported` に記録して
  *   501 を返す。fetch から例外を投げると、supabase-js が GET を1秒・2秒・4秒の間隔で再試行してしまうため。
@@ -33,6 +35,9 @@ export const FAKE_SUPABASE_ENV = {
   SUPABASE_URL: 'https://fake-project.supabase.co',
   SUPABASE_SECRET_KEY: 'sb_secret_fake_key',
 } as const
+
+/** GET が1回で返す件数の上限 */
+export const MAX_ROWS = 1000
 
 /** テーブル名 → 行（格納順） */
 export type FakeTables = {
@@ -252,8 +257,9 @@ function parseOrder(columns: Columns, value: string): (a: Row, b: Row) => number
   }
 }
 
-function parseLimit(value: string): number {
-  if (!/^\d+$/.test(value)) throw new UnsupportedError(`未対応の limit です: ${value}`)
+/** limit・offset の値 */
+function parseCount(value: string): number {
+  if (!/^\d+$/.test(value)) throw new UnsupportedError(`未対応の limit・offset です: ${value}`)
   return Number(value)
 }
 
@@ -335,9 +341,10 @@ function parseHeaders(headers: Headers) {
 
 /** メソッドごとに使えるクエリのパラメーター。これ以外は列の条件とみなす */
 const RESERVED: Record<string, readonly string[]> = {
-  GET: ['select', 'order', 'limit'],
+  GET: ['select', 'order', 'limit', 'offset'],
   POST: ['select', 'columns'],
   PATCH: ['select'],
+  DELETE: ['select'],
 }
 
 async function execute(
@@ -381,7 +388,9 @@ async function execute(
     const order = params.get('order')
     const limit = params.get('limit')
     const sorted = order === null ? matched : matched.toSorted(parseOrder(columns, order))
-    return respond(200, limit === null ? sorted : sorted.slice(0, parseLimit(limit)))
+    const offset = parseCount(params.get('offset') ?? '0')
+    const count = limit === null ? MAX_ROWS : Math.min(parseCount(limit), MAX_ROWS)
+    return respond(200, sorted.slice(offset, offset + count))
   }
 
   if (request.method === 'POST') {
@@ -397,9 +406,15 @@ async function execute(
     return response
   }
 
-  // Supabase は条件のない更新を拒否する
+  // Supabase は条件のない更新・削除を拒否する
   if (filters.length === 0) {
-    throw new PostgrestFailure(400, '21000', 'UPDATE requires a WHERE clause')
+    const verb = request.method === 'DELETE' ? 'DELETE' : 'UPDATE'
+    throw new PostgrestFailure(400, '21000', `${verb} requires a WHERE clause`)
+  }
+  if (request.method === 'DELETE') {
+    const response = representation ? respond(200, matched) : new Response(null, { status: 204 })
+    matched.forEach((row) => rows.splice(rows.indexOf(row), 1))
+    return response
   }
   const inputs = await readRows(request)
   if (inputs.length !== 1) throw new UnsupportedError('PATCH の本文は1件だけに対応しています')
