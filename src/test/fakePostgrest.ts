@@ -7,8 +7,10 @@
  *
  * 対応する範囲と決まり：
  * - URL のクエリと Prefer / Accept ヘッダーを解釈する。今対応しているのは GET / POST / PATCH、select（列の指定）、
- *   order、limit、eq、return=representation、単一オブジェクトでの返却（0件・複数件は 406 PGRST116）。
- *   条件は「演算子名 → 判定関数」の表（OPERATORS）で、T09・T10 で lt / gt / is.null / or と DELETE を足す。
+ *   order、limit、eq / lt / lte / gt / gte / is.null / or（入れ子の and・or は未対応）、
+ *   return=representation、単一オブジェクトでの返却（0件・複数件は 406 PGRST116）。DELETE は T10 で足す。
+ * - 制約（進行中の2件目、時間の重なりなど）は判定しない。制約違反は `failOn` で起こし、
+ *   同時の操作で行が増えた・変わった状況は `before` で作る。
  * - POST の本文はオブジェクトと配列（`insert([{...}])` の形）の両方を受け付け、`columns` パラメーターにも対応する。
  * - 行の追加では、本文にない列だけ DB の既定値（id、created_at、false など）を補う。本文に id・created_at・
  *   requires_topic などがあれば、上書きせずその値で保存する（API が余分な項目を渡していないことを確かめるため）。
@@ -18,7 +20,7 @@
  * - 日時は文字列ではなく瞬間で比較し、timestamptz は本物と同じ +00:00 の表記で返す。
  * - uuid の比較は大文字・小文字を区別しない。
  * - 本物と同じ制約エラーを返す。今あるのは型に合わない値（400、22P02 など）、必須の列の
- *   null（400、23502）、条件のない更新（400、21000）。T09・T10 で 23505 と 23P01 を足す。
+ *   null（400、23502）、条件のない更新（400、21000）。
  * - 接続先が FAKE_SUPABASE_ENV と違うリクエスト、未対応のクエリ・ヘッダー、実在しない列（select・order・条件・
  *   本文・columns）は、内容を `unsupported` に記録して
  *   501 を返す。fetch から例外を投げると、supabase-js が GET を1秒・2秒・4秒の間隔で再試行してしまうため。
@@ -61,6 +63,11 @@ export type FakePostgrest = {
   unsupported: string[]
   /** 以後、このメソッドとテーブルへのリクエストに、行を変えずに 500 とこのエラーを返す */
   failOn: (target: FakeRequest, error: FakeDbError) => void
+  /**
+   * 次にこのメソッドとテーブルへのリクエストが届いたとき、処理する前に一度だけ `run` を呼ぶ。
+   * `tables` を書き換えて、別の操作が割り込んだ状況を作る（`failOn` と併用できる）。
+   */
+  before: (target: FakeRequest, run: () => void) => void
 }
 
 type Row = Record<string, unknown>
@@ -160,9 +167,13 @@ function compare(type: ColumnType, a: unknown, b: unknown): number {
   return Number(a) - Number(b)
 }
 
-/** 条件の演算子。null の列はどの演算子にも一致しない（SQL と同じ） */
+/** 比較の演算子。null の列はどの演算子にも一致しない（SQL と同じ）。null の判定は is.null で行う */
 const OPERATORS: Record<string, (order: number) => boolean> = {
   eq: (order) => order === 0,
+  lt: (order) => order < 0,
+  lte: (order) => order <= 0,
+  gt: (order) => order > 0,
+  gte: (order) => order >= 0,
 }
 
 /** テーブル1つ分の、列の名前を確かめる処理をまとめたもの */
@@ -187,7 +198,9 @@ function parseSelect(columns: Columns, value: string | null): string[] {
 }
 
 function parseFilter(columns: Columns, name: string, value: string): (row: Row) => boolean {
+  if (name === 'or') return parseOr(columns, value)
   const { type } = columns.find(name, '条件')
+  if (value === 'is.null') return (row) => row[name] === null
   const dot = value.indexOf('.')
   const operator = value.slice(0, dot)
   if (dot < 0 || !Object.hasOwn(OPERATORS, operator)) {
@@ -195,6 +208,21 @@ function parseFilter(columns: Columns, name: string, value: string): (row: Row) 
   }
   const operand = cast(type, value.slice(dot + 1))
   return (row) => row[name] !== null && OPERATORS[operator](compare(type, row[name], operand))
+}
+
+/** `or=(列.演算子.値,列.演算子.値)` の形。どれか1つに当たれば一致 */
+function parseOr(columns: Columns, value: string): (row: Row) => boolean {
+  if (!value.startsWith('(') || !value.endsWith(')')) {
+    throw new UnsupportedError(`未対応の or です: ${value}`)
+  }
+  const conditions = value
+    .slice(1, -1)
+    .split(',')
+    .map((item) => {
+      const dot = item.indexOf('.')
+      return parseFilter(columns, item.slice(0, dot), item.slice(dot + 1))
+    })
+  return (row) => conditions.some((matches) => matches(row))
 }
 
 function parseOrder(columns: Columns, value: string): (a: Row, b: Row) => number {
@@ -403,6 +431,7 @@ export function createFakePostgrest(initial: Partial<FakeTables> = {}): FakePost
   const requests: FakeRequest[] = []
   const unsupported: string[] = []
   const failures: { target: FakeRequest; error: FakeDbError }[] = []
+  const hooks: { target: FakeRequest; run: () => void }[] = []
 
   const handle: typeof fetch = async (input, init) => {
     const request = new Request(input, init)
@@ -417,6 +446,10 @@ export function createFakePostgrest(initial: Partial<FakeTables> = {}): FakePost
       if (!Object.hasOwn(SCHEMA, table)) {
         throw new UnsupportedError('接続先かテーブルが未対応です')
       }
+      const hook = hooks.findIndex(
+        ({ target }) => target.method === method && target.table === table,
+      )
+      if (hook >= 0) hooks.splice(hook, 1)[0].run()
       const failure = failures.find(
         ({ target }) => target.method === method && target.table === table,
       )
@@ -440,6 +473,9 @@ export function createFakePostgrest(initial: Partial<FakeTables> = {}): FakePost
     unsupported,
     failOn: (target, error) => {
       failures.push({ target, error })
+    },
+    before: (target, run) => {
+      hooks.push({ target, run })
     },
   }
 }
