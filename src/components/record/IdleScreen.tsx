@@ -17,6 +17,11 @@ const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 export type IdleScreenProps = {
   /** 開始に成功したあとに呼ぶ。RecordPage は進行中の記録を取り直す */
   onStarted: () => Promise<void> | void
+  /**
+   * 開始が 409 ALREADY_RUNNING で失敗したときに、API の message を付けて呼ぶ（SPEC 3章「同時進行」）。
+   * RecordPage は進行中の記録を取り直す。メッセージの表示は、この画面でもこれまでどおり行う
+   */
+  onAlreadyRunning?: (message: string) => Promise<void> | void
 }
 
 /**
