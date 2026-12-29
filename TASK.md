@@ -81,7 +81,7 @@
   - 完了条件：各ルールの正常・異常ケースの単体テストが通る。
   - 対象：`shared/validation.ts`
 
-- [ ] **T08 カテゴリ・学習内容 API**
+- [x] **T08 カテゴリ・学習内容 API**
   - フロー：フル
   - 内容：`GET/POST /api/categories`、`PATCH /api/categories/:id`、`GET /api/study-topics` を作成する。
   - 完了条件：Supabase をモックしたハンドラーのテストが通る（正常系、401、400、404）。
