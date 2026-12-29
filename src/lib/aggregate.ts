@@ -387,6 +387,35 @@ export type HistorySummaryInput = {
  * @throws {Error} 今週までに含まれる記録の `category_id` が一覧にないとき
  */
 export function summarizeHistory(input: HistorySummaryInput): HistoryWeek[] {
-  void input
-  throw new Error('not implemented')
+  const { entries, categories, now } = input
+  if (entries.length === 0) return []
+
+  // 開始が今週より後の記録しかなくても、今週は並べる
+  const earliest = entries.reduce(
+    (min, entry) => Math.min(min, Date.parse(entry.started_at)),
+    now.getTime(),
+  )
+  const firstMonday = getMonday(formatLocalDate(new Date(earliest)))
+
+  // 学習内容は週の合計に影響しないため、一覧を受け取らず、参照も解決しない
+  const source: AggregateSource = {
+    entries: entries.map((entry) => ({ ...entry, study_topic_id: null })),
+    categories,
+    studyTopics: [],
+    now,
+  }
+
+  const weeks: HistoryWeek[] = []
+  // `YYYY-MM-DD` は文字列の大小が日付の前後と一致する
+  for (let monday = getMonday(formatLocalDate(now)); monday >= firstMonday; ) {
+    const period = getWeekRange(monday)
+    const breakdown = toBreakdown(resolveRecords(period, source), period, now)
+    const { totalMs, targetMs, rate, achieved } = toGoalProgress(breakdown.categories, categories)
+    // 週の範囲の終わりは翌週の月曜 0:00 なので、その直前が日曜
+    const sunday = formatLocalDate(new Date(period.end.getTime() - 1))
+    weeks.push({ monday, sunday, totalMs, targetMs, rate, achieved })
+    // 週の開始の直前は、前週に含まれる
+    monday = getMonday(formatLocalDate(new Date(period.start.getTime() - 1)))
+  }
+  return weeks
 }
