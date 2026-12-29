@@ -7,7 +7,7 @@
  *   複数のルールに違反しているときは、そのうちの1件だけを返す（どれを返すかは決めない）。
  * - 成功時の `value` は決められた項目だけを持つ。入力に余分な項目があっても、エラーにせず取り除く。
  */
-import type { Category, TimeEntry } from './types.js'
+import type { Category, Kind, TimeEntry } from './types.js'
 
 /** 入力チェックの結果。`ok` で成功・失敗を判別する */
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; message: string }
@@ -42,8 +42,26 @@ export function validateEntryInput(
   category: Pick<Category, 'requires_topic'>,
   now: Date,
 ): ValidationResult<ValidEntryInput> {
-  void [input, category, now]
-  throw new Error('not implemented')
+  if (!isObject(input)) return invalid('入力の形式が正しくありません')
+  const { started_at, ended_at, study_topic_id = null } = input
+
+  if (!isDateTime(started_at)) return invalid('開始日時が正しくありません')
+  if (ended_at !== null && !isDateTime(ended_at)) return invalid('終了日時が正しくありません')
+
+  const start = Date.parse(started_at)
+  if (start > now.getTime()) return invalid('開始日時に未来の時刻は指定できません')
+  if (ended_at !== null && Date.parse(ended_at) <= start) {
+    return invalid('終了日時は開始日時より後にしてください')
+  }
+
+  if (category.requires_topic) {
+    if (typeof study_topic_id !== 'string' || study_topic_id === '') {
+      return invalid('学習内容を選択してください')
+    }
+    return { ok: true, value: { study_topic_id, started_at, ended_at } }
+  }
+  if (study_topic_id !== null) return invalid('このカテゴリには学習内容を指定できません')
+  return { ok: true, value: { study_topic_id, started_at, ended_at } }
 }
 
 /**
@@ -58,6 +76,61 @@ export function validateEntryInput(
  * 成功時の `name` は前後の空白を除いた値、`color` は渡された文字列のまま。
  */
 export function validateCategoryInput(input: unknown): ValidationResult<ValidCategoryInput> {
-  void input
-  throw new Error('not implemented')
+  if (!isObject(input)) return invalid('入力の形式が正しくありません')
+  const { kind, color } = input
+
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  if (name === '') return invalid('カテゴリの名前を入力してください')
+  if (!isKind(kind)) return invalid('分類が正しくありません')
+  if (typeof color !== 'string' || !COLOR_PATTERN.test(color)) {
+    return invalid('色の形式が正しくありません')
+  }
+  return { ok: true, value: { name, kind, color } }
+}
+
+const KINDS: readonly unknown[] = ['productive', 'neutral', 'waste'] satisfies Kind[]
+
+/** '#RRGGBB' */
+const COLOR_PATTERN = /^#[0-9a-f]{6}$/i
+
+/** `YYYY-MM-DDTHH:MM[:SS[.小数部]]` + `Z` か `±HH:MM`。桁と区切りだけを見て、値の範囲は見ない */
+const DATE_TIME_PATTERN =
+  /^(?<date>\d{4}-\d{2}-\d{2})T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.\d+)?)?(?:Z|[+-](?<offsetHour>\d{2}):(?<offsetMinute>\d{2}))$/
+
+function invalid(message: string): { ok: false; message: string } {
+  return { ok: false, message }
+}
+
+/** JSON のオブジェクトか（null と配列は除く） */
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isKind(value: unknown): value is Kind {
+  return KINDS.includes(value)
+}
+
+/** 受け付ける形式で書かれ、日付・時刻・オフセットがすべて実在する日時の文字列か */
+function isDateTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const parts = DATE_TIME_PATTERN.exec(value)?.groups
+  if (!parts) return false
+  // 省略された秒と、Z のときのオフセットは 0 とみなす
+  const { date, hour, minute, second = '0', offsetHour = '0', offsetMinute = '0' } = parts
+  return (
+    isRealDate(date) &&
+    isRealTime(Number(hour), Number(minute), Number(second)) &&
+    isRealTime(Number(offsetHour), Number(offsetMinute), 0)
+  )
+}
+
+/** `YYYY-MM-DD` が実在する日付か。2026-02-30 が 03-02 に繰り上がる場合もあるため、元の表記に戻るかで確かめる */
+function isRealDate(date: string): boolean {
+  const parsed = new Date(`${date}T00:00:00Z`)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(date)
+}
+
+/** 00:00:00〜23:59:59 の範囲か（正規表現で数字だけに絞っているため、負の値は来ない） */
+function isRealTime(hour: number, minute: number, second: number): boolean {
+  return hour <= 23 && minute <= 59 && second <= 59
 }
