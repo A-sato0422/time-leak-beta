@@ -34,6 +34,26 @@ function respond(status: number, body: unknown) {
   fetchMock.mockImplementation(async () => Response.json(body, { status }))
 }
 
+// 認証が通る場合の応答。移動先の記録タブの API 呼び出しもあるため、パスごとに応答を分ける
+const SUCCESS_BODIES: Record<string, unknown> = {
+  '/api/study-topics': [],
+  '/api/entries/current': null,
+  '/api/categories': [],
+}
+
+function pathOf(input: Parameters<typeof fetch>[0]) {
+  return new URL(String(input), 'http://localhost').pathname
+}
+
+function respondSuccess() {
+  fetchMock.mockImplementation(async (input) => {
+    const path = pathOf(input)
+    // 想定していない呼び出しは通信エラーにする
+    if (!(path in SUCCESS_BODIES)) throw new TypeError(`未登録の呼び出し: ${path}`)
+    return Response.json(SUCCESS_BODIES[path])
+  })
+}
+
 function respondUnauthorized() {
   respond(401, { error: { code: 'UNAUTHORIZED', message: '合言葉が不正または未指定です' } })
 }
@@ -74,11 +94,15 @@ async function submit(secret: string) {
   return { user, input, button }
 }
 
+// 合言葉の確認（`/api/study-topics`）の呼び出し。移動先の画面の呼び出しは数えない
+function topicCalls() {
+  return fetchMock.mock.calls.filter(([input]) => pathOf(input) === '/api/study-topics')
+}
+
 function sentRequest(n = 0) {
-  const [input, init] = fetchMock.mock.calls[n]
-  const url = new URL(String(input), 'http://localhost')
+  const [input, init] = topicCalls()[n]
   return {
-    path: url.pathname,
+    path: pathOf(input),
     method: init?.method ?? 'GET',
     secret: new Headers(init?.headers).get('x-app-secret'),
   }
@@ -111,9 +135,9 @@ describe('合言葉入力画面（SPEC 5.8）', () => {
 
   describe('保存と疎通確認（SPEC 5.8「保存時に API を呼び、認証が通ることを確認する」）', () => {
     it('「保存」で、入力した合言葉を `x-app-secret` に付けて `GET /api/study-topics` を呼ぶ', async () => {
-      respond(200, [])
+      respondSuccess()
       await submit('Abc-123_!?')
-      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(topicCalls()).toHaveLength(1)
       expect(sentRequest()).toEqual({
         path: '/api/study-topics',
         method: 'GET',
@@ -122,7 +146,7 @@ describe('合言葉入力画面（SPEC 5.8）', () => {
     })
 
     it('認証が通ると、合言葉を localStorage に保存して `/`（記録タブ）へ移動する', async () => {
-      respond(200, [])
+      respondSuccess()
       await submit('Abc-123_!?')
       await waitFor(() => expect(currentPath()).toBe('/'))
       expect(savedSecret()).toBe('Abc-123_!?')
@@ -130,7 +154,7 @@ describe('合言葉入力画面（SPEC 5.8）', () => {
     })
 
     it('前後の空白は取り除いて、API に送り、保存する', async () => {
-      respond(200, [])
+      respondSuccess()
       await submit('  my-secret  ')
       await waitFor(() => expect(currentPath()).toBe('/'))
       expect(sentRequest().secret).toBe('my-secret')
@@ -139,7 +163,8 @@ describe('合言葉入力画面（SPEC 5.8）', () => {
 
     it('確認が終わるまで「保存」は押せず、続けて押しても API の呼び出しは1回', async () => {
       let resolve: (response: Response) => void = () => {}
-      fetchMock.mockImplementation(
+      respondSuccess()
+      fetchMock.mockImplementationOnce(
         () =>
           new Promise<Response>((r) => {
             resolve = r
@@ -148,7 +173,7 @@ describe('合言葉入力画面（SPEC 5.8）', () => {
       const { user, button } = await submit('my-secret')
       expect(button).toBeDisabled()
       await user.click(button)
-      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(topicCalls()).toHaveLength(1)
       expect(savedSecret()).toBeNull()
       expect(currentPath()).toBe('/setup')
 
@@ -212,7 +237,7 @@ describe('合言葉入力画面（SPEC 5.8）', () => {
     })
 
     it('通信エラーのあとにもう一度「保存」を押して成功すると、合言葉を保存して `/` へ移動する', async () => {
-      respond(200, [])
+      respondSuccess()
       fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
       const { user, button } = await submit('my-secret')
       expect(await screen.findByRole('alert')).toHaveTextContent(NETWORK_MESSAGE)
@@ -220,7 +245,7 @@ describe('合言葉入力画面（SPEC 5.8）', () => {
 
       await user.click(button)
       await waitFor(() => expect(currentPath()).toBe('/'))
-      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(topicCalls()).toHaveLength(2)
       expect(sentRequest(1).secret).toBe('my-secret')
       expect(savedSecret()).toBe('my-secret')
     })
