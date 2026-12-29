@@ -1,5 +1,6 @@
 import type { TimeEntry } from '../../shared/types'
 import type { ApiResource } from './apiResource'
+import { useApiResource } from './useApiResource'
 
 /**
  * 期間と重なる記録（`GET /api/entries?from=&to=`）を取得する（SPEC 8.2）。
@@ -12,7 +13,5 @@ import type { ApiResource } from './apiResource'
  * - 同じ期間の `refetch` は、ほかのフックと同じく前の値を残す（`ApiResource`）。
  */
 export function useEntries(from: string, to: string): ApiResource<TimeEntry[]> {
-  void from
-  void to
-  throw new Error('not implemented')
+  return useApiResource<TimeEntry[]>('/api/entries', { from, to })
 }
