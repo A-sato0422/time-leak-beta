@@ -51,7 +51,8 @@ function expectHeading() {
 }
 
 function expectNoIdleScreen() {
-  expect(screen.queryByRole('button', { name: '今' })).not.toBeInTheDocument()
+  // 「今」のチップは進行中画面にもあるため、待機中画面の開始時刻のチップのまとまりで確かめる
+  expect(screen.queryByRole('group', { name: '開始時刻' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '読書' })).not.toBeInTheDocument()
 }
 
