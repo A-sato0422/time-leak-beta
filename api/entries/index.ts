@@ -1,6 +1,19 @@
 /**
  * 記録の一覧と追加（SPEC 8.2、3章、4.4、5.6、5.7）。
  */
+import {
+  checkEntryInput,
+  fetchEntriesBetween,
+  fetchEntriesEndingAfter,
+  findConflict,
+  isConflictViolation,
+  toInputObject,
+  validateRange,
+  validationError,
+  violationResponse,
+} from '../../server/entries.js'
+import { handleRequest, readJsonBody } from '../../server/handler.js'
+import { createSupabaseClient } from '../../server/supabase.js'
 
 /**
  * GET /api/entries?from=&to=：期間と重なる記録を `TimeEntry[]` で返す（200）。
@@ -16,8 +29,14 @@
  *   - `to` が `from` より後でない：「期間の終了は開始より後にしてください」
  */
 export function GET(request: Request): Promise<Response> {
-  void request
-  throw new Error('not implemented')
+  return handleRequest(request, async () => {
+    const params = new URL(request.url).searchParams
+    const range = validateRange(params.get('from'), params.get('to'))
+    if (!range.ok) return validationError(range.message)
+
+    const { from, to } = range.value
+    return Response.json(await fetchEntriesBetween(createSupabaseClient(), from, to))
+  })
 }
 
 /**
@@ -31,6 +50,32 @@ export function GET(request: Request): Promise<Response> {
  * - 追加が DB の制約違反（23505・23P01）になったら、記録を取り直して 409 にする（`violationResponse`）。
  */
 export function POST(request: Request): Promise<Response> {
-  void request
-  throw new Error('not implemented')
+  return handleRequest(request, async () => {
+    const body = await readJsonBody(request)
+    const object = body.ok ? toInputObject(body.value) : body
+    if (!object.ok) return validationError(object.message)
+
+    const { category_id, study_topic_id, started_at, ended_at } = object.value
+    // checkEntryInput は null を進行中として通すため、追加ではここで弾く
+    if (ended_at === null) return validationError('終了日時が正しくありません')
+
+    const supabase = createSupabaseClient()
+    const input = await checkEntryInput(
+      supabase,
+      { category_id, study_topic_id, started_at, ended_at },
+      new Date(),
+    )
+    if (!input.ok) return validationError(input.message)
+
+    const fetchEntries = () => fetchEntriesEndingAfter(supabase, input.value.started_at)
+    const conflict = findConflict(input.value, await fetchEntries())
+    if (conflict) return conflict
+
+    const created = await supabase.from('time_entries').insert(input.value).select().single()
+    if (created.error) {
+      if (!isConflictViolation(created.error.code)) throw created.error
+      return violationResponse(created.error.code, input.value, await fetchEntries())
+    }
+    return Response.json(created.data, { status: 201 })
+  })
 }

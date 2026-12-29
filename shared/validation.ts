@@ -111,7 +111,7 @@ function isKind(value: unknown): value is Kind {
 }
 
 /** 受け付ける形式で書かれ、日付・時刻・オフセットがすべて実在する日時の文字列か */
-function isDateTime(value: unknown): value is string {
+export function isDateTime(value: unknown): value is string {
   if (typeof value !== 'string') return false
   const parts = DATE_TIME_PATTERN.exec(value)?.groups
   if (!parts) return false

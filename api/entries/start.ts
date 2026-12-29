@@ -29,7 +29,8 @@ import { createSupabaseClient } from '../../server/supabase.js'
  * - 進行中の記録があれば 409 ALREADY_RUNNING「すでに進行中の記録があります」。`conflicts` はその記録1件。
  * - 開始日時以降にかかる記録があれば 409 OVERLAP「他の記録と時間が重なっています」。`conflicts` は重なる記録。
  * - 追加が DB の制約違反（23505・23P01）になったら、記録を取り直して 409 にする。
- *   - 23505 は ALREADY_RUNNING。`conflicts` は進行中の記録。
+ *   - 23505 は ALREADY_RUNNING（`conflicts` は進行中の記録）。
+ *     ただし、取り直した記録に進行中のものがなく重なる記録だけがあれば OVERLAP。
  *   - 23P01 は、進行中の記録があれば ALREADY_RUNNING（`conflicts` はその記録）、
  *     なければ OVERLAP（`conflicts` は `findOverlaps` の結果）。
  *   - `conflicts` が0件なら省略してよい。
