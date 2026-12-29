@@ -8,6 +8,7 @@ import { SetupPage } from './pages/SetupPage'
 import { DayView } from './pages/summary/DayView'
 import { EditPage } from './pages/summary/EditPage'
 import { HistoryView } from './pages/summary/HistoryView'
+import { SummaryFrame } from './pages/summary/SummaryFrame'
 import { WeekView } from './pages/summary/WeekView'
 
 /**
@@ -28,10 +29,12 @@ export function AppRoutes(): ReactElement {
       <main className="flex-1 p-4">
         <Routes>
           <Route path="/" element={<RecordPage />} />
-          <Route path="/summary/day/:date" element={<DayView />} />
+          <Route element={<SummaryFrame />}>
+            <Route path="/summary/day/:date" element={<DayView />} />
+            <Route path="/summary/week/:monday" element={<WeekView />} />
+            <Route path="/summary/history" element={<HistoryView />} />
+          </Route>
           <Route path="/summary/day/:date/edit" element={<EditPage />} />
-          <Route path="/summary/week/:monday" element={<WeekView />} />
-          <Route path="/summary/history" element={<HistoryView />} />
           <Route path="/setup" element={<SetupPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
