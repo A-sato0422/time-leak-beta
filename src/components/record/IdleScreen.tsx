@@ -84,7 +84,7 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
       </div>
       {/* 下のほうのボタンを押しても見えるように、画面の下端に固定する */}
       {startError ? (
-        <p role="alert" className="sticky bottom-2 rounded-lg bg-red-50 p-3 text-sm text-red-600">
+        <p role="alert" className="sticky bottom-16 rounded-lg bg-red-50 p-3 text-sm text-red-600">
           {startError}
         </p>
       ) : null}
