@@ -1,5 +1,7 @@
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { useParams } from 'react-router'
+import type { TimeEntry } from '../../../shared/types'
+import { EditEntrySheet } from '../../components/edit/EditEntrySheet'
 import { TimelineList } from '../../components/edit/TimelineList'
 import { buildTimeline } from '../../components/edit/timeline'
 import { useCategories } from '../../hooks/useCategories'
@@ -20,7 +22,7 @@ export function EditPage(): ReactElement {
     <section className="flex flex-col gap-4">
       <h1 className="text-xl font-bold">タイムライン編集</h1>
       <p className="text-gray-600">対象日：{date}</p>
-      <EditContent date={date} range={range} />
+      <EditContent key={date} date={date} range={range} />
     </section>
   )
 }
@@ -35,11 +37,13 @@ function dayRangeOf(date: string): EntriesRange | null {
   }
 }
 
-/** 記録・カテゴリ・学習内容を取得して、一覧を表示する */
+/** 記録・カテゴリ・学習内容を取得して、一覧と編集シートを表示する */
 function EditContent({ date, range }: { date: string; range: EntriesRange }): ReactElement {
   const entries = useEntries(range.from, range.to)
   const categories = useCategories()
   const studyTopics = useStudyTopics()
+  // 取り直した一覧から消えてもシートを閉じないように、記録そのものを持つ
+  const [editing, setEditing] = useState<TimeEntry | null>(null)
   const resources = [entries, categories, studyTopics]
   const failed = resources.filter((resource) => resource.error !== null)
 
@@ -70,9 +74,20 @@ function EditContent({ date, range }: { date: string; range: EntriesRange }): Re
             studyTopics: studyTopics.data,
             now: new Date(),
           })}
+          onSelectEntry={setEditing}
         />
       ) : failed.length === 0 ? (
         <p className="text-center text-gray-500">読み込み中</p>
+      ) : null}
+      {editing && categories.data && studyTopics.data ? (
+        <EditEntrySheet
+          date={date}
+          entry={editing}
+          categories={categories.data}
+          studyTopics={studyTopics.data}
+          onChanged={() => void entries.refetch()}
+          onClose={() => setEditing(null)}
+        />
       ) : null}
     </>
   )

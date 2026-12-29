@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import type { TimeEntry } from '../../../shared/types'
 import { formatRowTime, type TimelineRow } from './timeline'
 
 export type TimelineListProps = {
@@ -6,6 +7,8 @@ export type TimelineListProps = {
   date: string
   /** `buildTimeline` の結果。渡された順に表示する */
   rows: TimelineRow[]
+  /** 記録の行をタップしたときに呼ぶ */
+  onSelectEntry: (entry: TimeEntry) => void
 }
 
 /**
@@ -14,9 +17,9 @@ export type TimelineListProps = {
  * - 未記録の行：「開始〜終了」と「未記録」
  * - 行がないとき：「記録がありません」
  *
- * タップの操作は T26（記録の行）・T27（未記録の行）で props を足す。
+ * 記録の行はボタンで、タップすると `onSelectEntry` を呼ぶ。未記録の行のタップは T27 で props を足す。
  */
-export function TimelineList({ date, rows }: TimelineListProps): ReactElement {
+export function TimelineList({ date, rows, onSelectEntry }: TimelineListProps): ReactElement {
   if (rows.length === 0) return <p className="text-center text-gray-500">記録がありません</p>
 
   return (
@@ -24,7 +27,7 @@ export function TimelineList({ date, rows }: TimelineListProps): ReactElement {
       {rows.map((row) =>
         row.type === 'entry' ? (
           <li key={row.entry.id}>
-            <EntryRow date={date} row={row} />
+            <EntryRow date={date} row={row} onSelect={onSelectEntry} />
           </li>
         ) : (
           <li key={`gap-${row.start.getTime()}`}>
@@ -36,15 +39,17 @@ export function TimelineList({ date, rows }: TimelineListProps): ReactElement {
   )
 }
 
-/** 行の見た目の共通部分。T26・T27 では、行の中身をボタンに置き換えてタップできるようにする */
+/** 行の見た目の共通部分。T27 では、未記録の行の中身もボタンに置き換える */
 const ROW_CLASS = 'flex min-h-12 w-full items-center gap-3 rounded-lg border px-3 py-2'
 
 function EntryRow({
   date,
   row,
+  onSelect,
 }: {
   date: string
   row: Extract<TimelineRow, { type: 'entry' }>
+  onSelect: (entry: TimeEntry) => void
 }): ReactElement {
   const { entry, category, topic } = row
   const start = formatRowTime(new Date(entry.started_at), date, 'start')
@@ -52,7 +57,11 @@ function EntryRow({
     entry.ended_at === null ? '進行中' : formatRowTime(new Date(entry.ended_at), date, 'end')
 
   return (
-    <div className={`${ROW_CLASS} border-gray-300`}>
+    <button
+      type="button"
+      onClick={() => onSelect(entry)}
+      className={`${ROW_CLASS} border-gray-300 text-left active:bg-gray-100`}
+    >
       <span
         aria-hidden="true"
         className="w-1.5 shrink-0 self-stretch rounded-full"
@@ -65,7 +74,7 @@ function EntryRow({
         <span className="font-bold break-words">{category.name}</span>
         {topic ? <span className="text-sm break-words text-gray-600">{topic.name}</span> : null}
       </span>
-    </div>
+    </button>
   )
 }
 
