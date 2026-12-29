@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { Category, TimeEntry } from '../../shared/types'
-import { ARCHIVED, READING, STUDY, UNKNOWN_ID, entry } from '../test/entryFixtures'
+import { AI, ARCHIVED, READING, STUDY, UNKNOWN_ID, entry } from '../test/entryFixtures'
 import { summarizeHistory } from './aggregate'
 import type { HistorySummaryInput, HistoryWeek } from './aggregate'
 
@@ -236,6 +236,17 @@ describe('summarizeHistory', () => {
       ])
 
       expect(result).toStrictEqual([thisWeek(HOUR)])
+    })
+
+    it('学習内容（study_topic_id）を持つ自己学習の記録も、学習内容の一覧なしで合計に含める', () => {
+      const result = summarize([
+        entry(1, jst('2026-12-29T09:00'), jst('2026-12-29T11:00'), {
+          category_id: STUDY.id,
+          study_topic_id: AI.id,
+        }),
+      ])
+
+      expect(result).toStrictEqual([thisWeek(2 * HOUR)])
     })
   })
 
