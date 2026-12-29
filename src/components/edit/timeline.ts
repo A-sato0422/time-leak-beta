@@ -2,6 +2,10 @@
  * タイムライン編集の一覧の行を組み立てる純粋関数（SPEC 5.7、6）。
  */
 import type { Category, StudyTopic, TimeEntry } from '../../../shared/types'
+import { formatLocalDate, getDayRange } from '../../lib/date'
+
+/** これより短い未記録は行にしない */
+const MIN_GAP_MS = 60 * 1000
 
 /** 一覧の1行。記録の行か、未記録の行 */
 export type TimelineRow =
@@ -41,8 +45,50 @@ export type TimelineInput = {
  * @throws {RangeError} `date` が不正なとき
  */
 export function buildTimeline(input: TimelineInput): TimelineRow[] {
-  void input
-  throw new Error('not implemented')
+  const { date, entries, categories, studyTopics, now } = input
+  const day = getDayRange(date)
+  const dayStart = day.start.getTime()
+  const dayEnd = day.end.getTime()
+  // 未記録を数える範囲の終わり。まだ始まっていない日は、開始と同じになる
+  const limit = Math.max(dayStart, Math.min(dayEnd, now.getTime()))
+
+  const records = entries
+    .map((entry) => ({
+      entry,
+      start: Date.parse(entry.started_at),
+      end: entry.ended_at === null ? now.getTime() : Date.parse(entry.ended_at),
+    }))
+    // 端末の時計が遅れていると進行中の記録の開始が現在時刻より後になるため、開始が対象日の中なら含める
+    .filter(({ start, end }) => start < dayEnd && (start >= dayStart || end > dayStart))
+    .sort((a, b) => a.start - b.start)
+
+  const rows: TimelineRow[] = []
+  let cursor = dayStart
+  const fillGap = (until: number) => {
+    if (until - cursor >= MIN_GAP_MS) {
+      rows.push({ type: 'gap', start: new Date(cursor), end: new Date(until) })
+    }
+  }
+
+  for (const { entry, start, end } of records) {
+    fillGap(Math.min(start, limit))
+    const category = findById(categories, entry.category_id, 'カテゴリ')
+    const topic =
+      category.requires_topic && entry.study_topic_id !== null
+        ? findById(studyTopics, entry.study_topic_id, '学習内容')
+        : null
+    rows.push({ type: 'entry', entry, category, topic })
+    cursor = Math.max(cursor, end)
+  }
+  fillGap(limit)
+
+  return rows
+}
+
+function findById<T extends { id: string }>(items: T[], id: string, label: string): T {
+  const item = items.find((candidate) => candidate.id === id)
+  if (!item) throw new Error(`${label}が一覧にありません: ${id}`)
+  return item
 }
 
 /**
@@ -55,8 +101,12 @@ export function buildTimeline(input: TimelineInput): TimelineRow[] {
  * @param date 対象日（`YYYY-MM-DD`）
  */
 export function formatRowTime(at: Date, date: string, edge: 'start' | 'end'): string {
-  void at
-  void date
-  void edge
-  throw new Error('not implemented')
+  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`
+  if (formatLocalDate(at) === date) return time
+  if (edge === 'end' && at.getTime() === getDayRange(date).end.getTime()) return '24:00'
+  return `${at.getMonth() + 1}/${at.getDate()} ${time}`
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
 }

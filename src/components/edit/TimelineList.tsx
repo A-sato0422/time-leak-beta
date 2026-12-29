@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import type { TimelineRow } from './timeline'
+import { formatRowTime, type TimelineRow } from './timeline'
 
 export type TimelineListProps = {
   /** 対象日（`YYYY-MM-DD`） */
@@ -16,7 +16,72 @@ export type TimelineListProps = {
  *
  * タップの操作は T26（記録の行）・T27（未記録の行）で props を足す。
  */
-export function TimelineList(props: TimelineListProps): ReactElement {
-  void props
-  throw new Error('not implemented')
+export function TimelineList({ date, rows }: TimelineListProps): ReactElement {
+  if (rows.length === 0) return <p className="text-center text-gray-500">記録がありません</p>
+
+  return (
+    <ul className="flex flex-col gap-2">
+      {rows.map((row) =>
+        row.type === 'entry' ? (
+          <li key={row.entry.id}>
+            <EntryRow date={date} row={row} />
+          </li>
+        ) : (
+          <li key={`gap-${row.start.getTime()}`}>
+            <GapRow date={date} row={row} />
+          </li>
+        ),
+      )}
+    </ul>
+  )
+}
+
+/** 行の見た目の共通部分。T26・T27 では、行の中身をボタンに置き換えてタップできるようにする */
+const ROW_CLASS = 'flex min-h-12 w-full items-center gap-3 rounded-lg border px-3 py-2'
+
+function EntryRow({
+  date,
+  row,
+}: {
+  date: string
+  row: Extract<TimelineRow, { type: 'entry' }>
+}): ReactElement {
+  const { entry, category, topic } = row
+  const start = formatRowTime(new Date(entry.started_at), date, 'start')
+  const end =
+    entry.ended_at === null ? '進行中' : formatRowTime(new Date(entry.ended_at), date, 'end')
+
+  return (
+    <div className={`${ROW_CLASS} border-gray-300`}>
+      <span
+        aria-hidden="true"
+        className="w-1.5 shrink-0 self-stretch rounded-full"
+        style={{ backgroundColor: topic?.color ?? category.color }}
+      />
+      <span className="flex min-w-0 flex-col">
+        <span className="text-sm text-gray-600 tabular-nums">
+          {start}〜{end}
+        </span>
+        <span className="font-bold break-words">{category.name}</span>
+        {topic ? <span className="text-sm break-words text-gray-600">{topic.name}</span> : null}
+      </span>
+    </div>
+  )
+}
+
+function GapRow({
+  date,
+  row,
+}: {
+  date: string
+  row: Extract<TimelineRow, { type: 'gap' }>
+}): ReactElement {
+  return (
+    <div className={`${ROW_CLASS} justify-between border-dashed border-gray-300 text-gray-500`}>
+      <span className="text-sm tabular-nums">
+        {formatRowTime(row.start, date, 'start')}〜{formatRowTime(row.end, date, 'end')}
+      </span>
+      <span>未記録</span>
+    </div>
+  )
 }
