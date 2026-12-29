@@ -1,10 +1,11 @@
 import { useState, type ReactElement } from 'react'
 import { Link } from 'react-router'
-import type { Category } from '../../../shared/types'
+import type { Category, StudyTopic } from '../../../shared/types'
 import { useCategories } from '../../hooks/useCategories'
 import { ApiClientError, apiFetch } from '../../lib/apiClient'
 import { formatLocalDate } from '../../lib/date'
 import { CategoryGrid } from './CategoryGrid'
+import { StudyTopicSheet } from './StudyTopicSheet'
 import { TimeAdjustChips, type MinutesAgo } from './TimeAdjustChips'
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
@@ -18,17 +19,32 @@ export type IdleScreenProps = {
  * 記録タブの待機中画面（SPEC 5.2、10）。
  * 今日の日付、開始時刻の微調整チップ、分類ごとのカテゴリボタン、「今日の記録を見る」リンクを表示し、
  * タップで打刻を開始する。
+ * 学習内容が必須のカテゴリは、学習内容の選択シートで学習内容をタップすると開始する。
  */
 export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
   const categories = useCategories()
   const [minutesAgo, setMinutesAgo] = useState<MinutesAgo>(0)
   const [isStarting, setIsStarting] = useState(false)
   const [startError, setStartError] = useState<string | null>(null)
+  /** 学習内容の選択中のカテゴリ。null の間はシートを閉じている */
+  const [topicCategory, setTopicCategory] = useState<Category | null>(null)
   const today = new Date()
 
-  async function start(category: Category) {
-    // 学習内容が必須のカテゴリは、学習内容の選択シート（T14）から開始する
-    if (category.requires_topic) return
+  function selectCategory(category: Category) {
+    if (!category.requires_topic) {
+      void start(category)
+      return
+    }
+    setStartError(null)
+    setTopicCategory(category)
+  }
+
+  function closeSheet() {
+    setStartError(null)
+    setTopicCategory(null)
+  }
+
+  async function start(category: Category, topic?: StudyTopic) {
     setStartError(null)
     setIsStarting(true)
     // 「今」は started_at を送らず、サーバーの現在時刻にする。何分前かはタップした時点が基準
@@ -37,10 +53,11 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
     try {
       await apiFetch('/api/entries/start', {
         method: 'POST',
-        body: { category_id: category.id, started_at: startedAt },
+        body: { category_id: category.id, study_topic_id: topic?.id, started_at: startedAt },
       })
       // 進行中の記録を取り直し終わるまで、ボタンを押せないままにする
       await onStarted()
+      setTopicCategory(null)
     } catch (e) {
       if (!(e instanceof ApiClientError)) throw e
       setStartError(e.message)
@@ -58,7 +75,11 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
       <div className="mt-auto flex flex-col gap-4">
         <TimeAdjustChips label="開始時刻" value={minutesAgo} onChange={setMinutesAgo} />
         {categories.data ? (
-          <CategoryGrid categories={categories.data} disabled={isStarting} onSelect={start} />
+          <CategoryGrid
+            categories={categories.data}
+            disabled={isStarting}
+            onSelect={selectCategory}
+          />
         ) : categories.error ? (
           <div className="flex flex-col gap-2">
             <p role="alert" className="text-sm text-red-600">
@@ -83,10 +104,18 @@ export function IdleScreen({ onStarted }: IdleScreenProps): ReactElement {
         </Link>
       </div>
       {/* 下のほうのボタンを押しても見えるように、画面の下端に固定する */}
-      {startError ? (
+      {startError && !topicCategory ? (
         <p role="alert" className="sticky bottom-16 rounded-lg bg-red-50 p-3 text-sm text-red-600">
           {startError}
         </p>
+      ) : null}
+      {topicCategory ? (
+        <StudyTopicSheet
+          disabled={isStarting}
+          startError={startError}
+          onSelect={(topic) => void start(topicCategory, topic)}
+          onClose={closeSheet}
+        />
       ) : null}
     </div>
   )
