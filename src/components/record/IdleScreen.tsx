@@ -5,6 +5,7 @@ import { useCategories } from '../../hooks/useCategories'
 import { ApiClientError, apiFetch } from '../../lib/apiClient'
 import { formatLocalDate } from '../../lib/date'
 import type { ValidCategoryInput } from '../../../shared/validation'
+import { Loading } from '../Loading'
 import { AddCategoryModal } from './AddCategoryModal'
 import { ArchiveConfirmDialog } from './ArchiveConfirmDialog'
 import { CategoryGrid } from './CategoryGrid'
@@ -28,6 +29,7 @@ export type IdleScreenProps = {
  * 記録タブの待機中画面（SPEC 5.2、10）。
  * 今日の日付、開始時刻の微調整チップ、分類ごとのカテゴリボタン、「今日の記録を見る」リンクを表示し、
  * タップで打刻を開始する。
+ * カテゴリの初回取得中は日付とローディング UI だけを表示し、チップとリンクはカテゴリボタンと同時に表示する。
  * 学習内容が必須のカテゴリは、学習内容の選択シートで学習内容をタップすると開始する。
  * 「＋ カテゴリを追加」で追加して開始し、カテゴリボタンの長押しで確認のうえアーカイブする（SPEC 4.3）。
  */
@@ -128,9 +130,9 @@ export function IdleScreen({ onStarted, onAlreadyRunning }: IdleScreenProps): Re
       </p>
       {/* 主要なボタンを画面の下半分に寄せる（SPEC 10） */}
       <div className="mt-auto flex flex-col gap-4">
-        <TimeAdjustChips label="開始時刻" value={minutesAgo} onChange={setMinutesAgo} />
         {categories.data ? (
           <>
+            <TimeAdjustChips label="開始時刻" value={minutesAgo} onChange={setMinutesAgo} />
             <CategoryGrid
               categories={categories.data}
               disabled={isStarting || isAdding}
@@ -162,14 +164,16 @@ export function IdleScreen({ onStarted, onAlreadyRunning }: IdleScreenProps): Re
             </button>
           </div>
         ) : !categories.data ? (
-          <p className="text-center text-gray-500">読み込み中</p>
+          <Loading />
         ) : null}
-        <Link
-          to={`/summary/day/${formatLocalDate(today)}`}
-          className="py-3 text-center text-blue-600 underline"
-        >
-          今日の記録を見る
-        </Link>
+        {categories.data || categories.error ? (
+          <Link
+            to={`/summary/day/${formatLocalDate(today)}`}
+            className="py-3 text-center text-blue-600 underline"
+          >
+            今日の記録を見る
+          </Link>
+        ) : null}
       </div>
       {/* 下のほうのボタンを押しても見えるように、画面の下端に固定する */}
       {startError && !topicCategory ? (

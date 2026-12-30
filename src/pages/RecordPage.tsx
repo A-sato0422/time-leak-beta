@@ -1,4 +1,5 @@
 import { useState, type ReactElement } from 'react'
+import { Loading } from '../components/Loading'
 import { IdleScreen } from '../components/record/IdleScreen'
 import { RunningScreen } from '../components/record/RunningScreen'
 import { useCurrentEntry } from '../hooks/useCurrentEntry'
@@ -26,7 +27,7 @@ type Notice = {
 function RecordContent(): ReactElement {
   const current = useCurrentEntry()
   const [notice, setNotice] = useState<Notice | null>(null)
-  /** 「再試行」による取り直し中。前の値の画面を出さず、「読み込み中」にする */
+  /** 「再試行」による取り直し中。前の値の画面を出さず、ローディング UI にする */
   const [isRetrying, setIsRetrying] = useState(false)
 
   async function retry() {
@@ -46,8 +47,7 @@ function RecordContent(): ReactElement {
     return current.refetch()
   }
 
-  const loading = <p className="text-center text-gray-500">読み込み中</p>
-  if (isRetrying) return loading
+  if (isRetrying) return <Loading />
   if (current.error) {
     return (
       <div className="flex min-h-[60dvh] flex-col justify-end gap-2">
@@ -64,7 +64,7 @@ function RecordContent(): ReactElement {
       </div>
     )
   }
-  if (current.data === undefined) return loading
+  if (current.data === undefined) return <Loading />
 
   const entry = current.data
   return (

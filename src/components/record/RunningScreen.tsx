@@ -4,6 +4,7 @@ import { useCategories } from '../../hooks/useCategories'
 import { useStudyTopics } from '../../hooks/useStudyTopics'
 import { ApiClientError, apiFetch } from '../../lib/apiClient'
 import { formatElapsed, formatStartedAt } from '../../lib/date'
+import { Loading } from '../Loading'
 import { TimeAdjustChips, type MinutesAgo } from './TimeAdjustChips'
 import { toAdjustedTime } from './useStartEntry'
 
@@ -72,7 +73,7 @@ export function RunningScreen({ entry, onStopped, onOutdated }: RunningScreenPro
         {categories.error ? (
           <LoadError message={categories.error.message} onRetry={categories.refetch} />
         ) : !categories.data ? (
-          <p className="text-gray-500">読み込み中</p>
+          <Loading />
         ) : null}
         {entry.study_topic_id ? <StudyTopicName id={entry.study_topic_id} /> : null}
         <p className="text-gray-600">{formatStartedAt(startedAt, new Date(now))}</p>
@@ -127,7 +128,7 @@ function StudyTopicName({ id }: { id: string }): ReactElement {
     return <p className="text-lg">{topics.data.find((topic) => topic.id === id)?.name}</p>
   }
   if (topics.error) return <LoadError message={topics.error.message} onRetry={topics.refetch} />
-  return <p className="text-gray-500">読み込み中</p>
+  return <Loading />
 }
 
 function LoadError({
