@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react'
+import { useLayoutEffect, useState, type ReactElement } from 'react'
 import { Link } from 'react-router'
 import type { Category, StudyTopic } from '../../../shared/types'
 import { useCategories } from '../../hooks/useCategories'
@@ -23,6 +23,11 @@ export type IdleScreenProps = {
    * RecordPage は進行中の記録を取り直す。メッセージの表示は、この画面でもこれまでどおり行う
    */
   onAlreadyRunning?: (message: string) => Promise<void> | void
+  /**
+   * 渡すと、読み込み中の表示を呼び出し元に任せる。カテゴリを取得できるか失敗するまで何も表示せず、
+   * その状態を通知する
+   */
+  onPendingChange?: (isPending: boolean) => void
 }
 
 /**
@@ -30,11 +35,19 @@ export type IdleScreenProps = {
  * 今日の日付、開始時刻の微調整チップ、分類ごとのカテゴリボタン、「今日の記録を見る」リンクを表示し、
  * タップで打刻を開始する。
  * カテゴリの初回取得中は日付とローディング UI だけを表示し、チップとリンクはカテゴリボタンと同時に表示する。
+ * `onPendingChange` を渡した場合（記録タブ）は、取得中は何も表示せず、ローディング UI は呼び出し元が出す。
  * 学習内容が必須のカテゴリは、学習内容の選択シートで学習内容をタップすると開始する。
  * 「＋ カテゴリを追加」で追加して開始し、カテゴリボタンの長押しで確認のうえアーカイブする（SPEC 4.3）。
  */
-export function IdleScreen({ onStarted, onAlreadyRunning }: IdleScreenProps): ReactElement {
+export function IdleScreen({
+  onStarted,
+  onAlreadyRunning,
+  onPendingChange,
+}: IdleScreenProps): ReactElement | null {
   const categories = useCategories()
+  const isPending = !categories.data && !categories.error
+  // 呼び出し元のローディング UI が途切れないように、描画前に通知する
+  useLayoutEffect(() => onPendingChange?.(isPending), [onPendingChange, isPending])
   const [minutesAgo, setMinutesAgo] = useState<MinutesAgo>(0)
   const { isStarting, startError, clearStartError, start } = useStartEntry(
     onStarted,
@@ -122,6 +135,8 @@ export function IdleScreen({ onStarted, onAlreadyRunning }: IdleScreenProps): Re
       setIsArchiving(false)
     }
   }
+
+  if (onPendingChange && isPending) return null
 
   return (
     <div className="flex min-h-[70dvh] flex-col gap-4">

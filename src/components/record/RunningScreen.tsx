@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactElement } from 'react'
-import type { TimeEntry } from '../../../shared/types'
+import { useEffect, useLayoutEffect, useState, type ReactElement } from 'react'
+import type { StudyTopic, TimeEntry } from '../../../shared/types'
+import type { ApiResource } from '../../hooks/apiResource'
 import { useCategories } from '../../hooks/useCategories'
 import { useStudyTopics } from '../../hooks/useStudyTopics'
 import { ApiClientError, apiFetch } from '../../lib/apiClient'
@@ -18,6 +19,11 @@ export type RunningScreenProps = {
    * API の message を付けて呼ぶ。RecordPage はメッセージを表示して、進行中の記録を取り直す
    */
   onOutdated: (message: string) => Promise<void> | void
+  /**
+   * 渡すと、読み込み中の表示を呼び出し元に任せる。表示に必要な情報がそろうか取得に失敗するまで
+   * 何も表示せず、その状態を通知する
+   */
+  onPendingChange?: (isPending: boolean) => void
 }
 
 /**
@@ -28,7 +34,30 @@ export type RunningScreenProps = {
  * - 経過時間は `role="timer"`・名前「経過時間」の要素に `H:MM:SS` で表示する。
  * - 停止時刻の微調整チップ（`TimeAdjustChips`、名前は「停止時刻」）と「停止」ボタンを置く。
  */
-export function RunningScreen({ entry, onStopped, onOutdated }: RunningScreenProps): ReactElement {
+export function RunningScreen(props: RunningScreenProps): ReactElement {
+  // 学習内容の一覧は、学習内容のある記録のときだけ取得する
+  return props.entry.study_topic_id ? (
+    <RunningViewWithTopics {...props} />
+  ) : (
+    <RunningView {...props} topics={null} />
+  )
+}
+
+function RunningViewWithTopics(props: RunningScreenProps): ReactElement {
+  const topics = useStudyTopics()
+  return <RunningView {...props} topics={topics} />
+}
+
+function RunningView({
+  entry,
+  onStopped,
+  onOutdated,
+  onPendingChange,
+  topics,
+}: RunningScreenProps & {
+  /** 学習内容の一覧。学習内容のない記録では null */
+  topics: ApiResource<StudyTopic[]> | null
+}): ReactElement | null {
   const categories = useCategories()
   const now = useNow()
   const [minutesAgo, setMinutesAgo] = useState<MinutesAgo>(0)
@@ -36,6 +65,11 @@ export function RunningScreen({ entry, onStopped, onOutdated }: RunningScreenPro
   const [stopError, setStopError] = useState<string | null>(null)
   const category = categories.data?.find((c) => c.id === entry.category_id)
   const startedAt = new Date(entry.started_at)
+  // 取得に失敗したときは、そろうのを待たずにエラーと停止の操作を表示する
+  const isPending =
+    !categories.error && !topics?.error && (!categories.data || (topics !== null && !topics.data))
+  // 呼び出し元のローディング UI が途切れないように、描画前に通知する
+  useLayoutEffect(() => onPendingChange?.(isPending), [onPendingChange, isPending])
 
   async function stop() {
     setStopError(null)
@@ -57,6 +91,8 @@ export function RunningScreen({ entry, onStopped, onOutdated }: RunningScreenPro
     }
   }
 
+  if (onPendingChange && isPending) return null
+
   return (
     <div className="flex min-h-[70dvh] flex-col gap-4">
       <div className="flex flex-col items-center gap-2 pt-4 text-center">
@@ -75,7 +111,9 @@ export function RunningScreen({ entry, onStopped, onOutdated }: RunningScreenPro
         ) : !categories.data ? (
           <Loading />
         ) : null}
-        {entry.study_topic_id ? <StudyTopicName id={entry.study_topic_id} /> : null}
+        {topics && entry.study_topic_id ? (
+          <StudyTopicName id={entry.study_topic_id} topics={topics} />
+        ) : null}
         <p className="text-gray-600">{formatStartedAt(startedAt, new Date(now))}</p>
         <p role="timer" aria-label="経過時間" className="text-6xl font-bold tabular-nums">
           {formatElapsed(now - startedAt.getTime())}
@@ -121,9 +159,14 @@ function useNow(): number {
   return now
 }
 
-/** 学習内容の名前。学習内容のある記録のときだけ、一覧を取得する */
-function StudyTopicName({ id }: { id: string }): ReactElement {
-  const topics = useStudyTopics()
+/** 学習内容の名前 */
+function StudyTopicName({
+  id,
+  topics,
+}: {
+  id: string
+  topics: ApiResource<StudyTopic[]>
+}): ReactElement {
   if (topics.data) {
     return <p className="text-lg">{topics.data.find((topic) => topic.id === id)?.name}</p>
   }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Category } from '../../shared/types'
 import { Loading } from '../components/Loading'
 import { LONG_PRESS_MS } from '../constants/categories'
-import { READING } from '../test/entryFixtures'
+import { AI, READING, STUDY, entry } from '../test/entryFixtures'
 import { createRoutedFetch } from '../test/routedFetch'
 import { RecordPage } from './RecordPage'
 
@@ -26,6 +26,12 @@ const LIST = 'GET /api/categories'
 const TOPICS = 'GET /api/study-topics'
 const ARCHIVE = `PATCH /api/categories/${READING.id}`
 const ARCHIVED_READING: Category = { ...READING, is_archived: true }
+const RUNNING = entry(1, '2026-10-18T11:00:00+09:00', null)
+const STUDYING = entry(2, '2026-10-18T11:00:00+09:00', null, {
+  category_id: STUDY.id,
+  study_topic_id: AI.id,
+})
+const TODAY = '10月18日（日）'
 const CHIPS = ['今', '−5分', '−10分', '−15分']
 const ADD = '＋ カテゴリを追加'
 const SUMMARY_LINK = '今日の記録を見る'
@@ -137,6 +143,48 @@ function openArchiveConfirm() {
   expect(screen.getByRole('dialog', { name: 'カテゴリのアーカイブ' })).toBeInTheDocument()
 }
 
+/** 保留した応答を返し、画面への反映が終わるまで待つ（反映前に「まだ読み込み中」と判定しないため） */
+async function respond(release: (body: unknown) => void, body: unknown) {
+  await act(async () => {
+    release(body)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+}
+
+/** 応答済みの取得が画面に反映されるまで待つ */
+const settle = () => respond(() => {}, null)
+
+/** 指定した取得がすべて始まるまで待つ */
+async function waitForCalls(...keys: string[]) {
+  await vi.waitFor(() => {
+    for (const key of keys) expect(api.calls(key)).toHaveLength(1)
+  })
+}
+
+/** 進行中画面の内容が何も表示されていない */
+function expectNoRunningContent() {
+  expect(screen.queryByRole('timer', { name: '経過時間' })).not.toBeInTheDocument()
+  expect(screen.queryByText('開始 11:00')).not.toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: '停止時刻' })).not.toBeInTheDocument()
+  for (const chip of CHIPS) expect(queryButton(chip)).not.toBeInTheDocument()
+  expect(queryButton('停止')).not.toBeInTheDocument()
+}
+
+/** 経過時間と「停止」が表示されている */
+function expectTimerAndStop() {
+  expect(screen.getByRole('timer', { name: '経過時間' })).toHaveTextContent('1:00:00')
+  expect(screen.getByRole('button', { name: '停止' })).toBeEnabled()
+}
+
+/** 進行中画面のカテゴリ名・開始時刻・停止時刻のチップ・経過時間・「停止」が表示されている */
+function expectRunningContent(categoryName: string) {
+  expect(screen.getByRole('heading', { name: categoryName })).toBeInTheDocument()
+  expect(screen.getByText('開始 11:00')).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: '停止時刻' })).toBeInTheDocument()
+  for (const chip of CHIPS) expect(screen.getByRole('button', { name: chip })).toBeEnabled()
+  expectTimerAndStop()
+}
+
 describe('Loading（共通のローディング UI）', () => {
   // U01 の要望「『読み込み中』ではなくローディング UI にしてください」
   it('role="status" の要素が1つ表示され、その中にスクリーンリーダー向けの「読み込み中」がある', () => {
@@ -160,7 +208,15 @@ describe('Loading（共通のローディング UI）', () => {
 
 describe('記録タブの起動時の表示', () => {
   describe('進行中の記録の取得中（SPEC 5.1・5.2・5.3）', () => {
-    it.todo('`GET /api/entries/current` の応答を待つ間はローディング UI が1つだけ表示され、日付・開始時刻のチップ・カテゴリのボタン・「今日の記録を見る」リンクは表示されない')
+    it('`GET /api/entries/current` の応答を待つ間はローディング UI が1つだけ表示され、日付・開始時刻のチップ・カテゴリのボタン・「今日の記録を見る」リンクは表示されない', () => {
+      api.hold(CURRENT)
+      renderPage()
+      expectLoading()
+      expect(screen.queryByText(TODAY)).not.toBeInTheDocument()
+      expectNoChipsAndLink()
+      expectNoCategoryButtons()
+      expect(api.calls(CURRENT)).toHaveLength(1)
+    })
     // SPEC 10「操作を再試行できる」
     it('進行中の記録の取得に失敗して「再試行」を押すと、応答を待つ間はローディング UI が表示され、応答のあとに消える', async () => {
       api.fail(CURRENT)
@@ -181,11 +237,71 @@ describe('記録タブの起動時の表示', () => {
 
   describe('起動から情報がそろうまでのローディング UI の位置（SPEC 5.2）', () => {
     // U01 の要望「全ての情報が取得できるまでローディングは上部に固定」
-    it.todo('待機中になる場合、進行中の記録の取得中からカテゴリの取得中まで、ローディング UI は1つだけで、同じ DOM 要素のまま表示され続ける')
-    it.todo('進行中の記録がある場合も、進行中の記録の取得中からカテゴリの取得中まで、ローディング UI は1つだけで、同じ DOM 要素のまま表示され続ける')
-    it.todo('自己学習の記録が進行中の場合、進行中の記録・カテゴリ・学習内容がすべてそろうまで、ローディング UI は1つだけで、同じ DOM 要素のまま表示され続ける')
+    it('待機中になる場合、進行中の記録の取得中からカテゴリの取得中まで、ローディング UI は1つだけで、同じ DOM 要素のまま表示され続ける', async () => {
+      const releaseCurrent = api.hold(CURRENT)
+      const releaseList = api.hold(LIST)
+      renderPage()
+      expectLoading()
+      const loading = screen.getByRole('status')
+
+      await respond(releaseCurrent, null)
+      await waitForCalls(LIST)
+      expectLoading()
+      expect(screen.getByRole('status')).toBe(loading)
+
+      await respond(releaseList, [READING])
+      expectNoLoading()
+      expect(screen.getByRole('button', { name: '読書' })).toBeInTheDocument()
+    })
+    it('進行中の記録がある場合も、進行中の記録の取得中からカテゴリの取得中まで、ローディング UI は1つだけで、同じ DOM 要素のまま表示され続ける', async () => {
+      const releaseCurrent = api.hold(CURRENT)
+      const releaseList = api.hold(LIST)
+      renderPage()
+      expectLoading()
+      const loading = screen.getByRole('status')
+
+      await respond(releaseCurrent, RUNNING)
+      await waitForCalls(LIST)
+      expectLoading()
+      expect(screen.getByRole('status')).toBe(loading)
+
+      await respond(releaseList, [READING])
+      expectNoLoading()
+      expect(screen.getByRole('heading', { name: '読書' })).toBeInTheDocument()
+    })
+    it('自己学習の記録が進行中の場合、進行中の記録・カテゴリ・学習内容がすべてそろうまで、ローディング UI は1つだけで、同じ DOM 要素のまま表示され続ける', async () => {
+      const releaseCurrent = api.hold(CURRENT)
+      const releaseList = api.hold(LIST)
+      const releaseTopics = api.hold(TOPICS)
+      renderPage()
+      expectLoading()
+      const loading = screen.getByRole('status')
+
+      await respond(releaseCurrent, STUDYING)
+      await waitForCalls(LIST, TOPICS)
+      expectLoading()
+      expect(screen.getByRole('status')).toBe(loading)
+
+      await respond(releaseList, [STUDY])
+      expectLoading()
+      expect(screen.getByRole('status')).toBe(loading)
+
+      await respond(releaseTopics, [AI])
+      expectNoLoading()
+      expect(screen.getByText('AI')).toBeInTheDocument()
+    })
     // 「上部」は、見出し「記録タブ」のすぐ下にあることで確かめる
-    it.todo('ローディング UI は、進行中の記録の取得中もカテゴリの取得中も、見出し「記録タブ」のすぐ下に表示される')
+    it('ローディング UI は、進行中の記録の取得中もカテゴリの取得中も、見出し「記録タブ」のすぐ下に表示される', async () => {
+      const releaseCurrent = api.hold(CURRENT)
+      api.hold(LIST)
+      renderPage()
+      const heading = screen.getByRole('heading', { name: '記録タブ' })
+      expect(heading.nextElementSibling).toBe(screen.getByRole('status'))
+
+      await respond(releaseCurrent, null)
+      await waitForCalls(LIST)
+      expect(heading.nextElementSibling).toBe(screen.getByRole('status'))
+    })
   })
 
   describe('待機中画面：カテゴリ一覧の初回取得中（SPEC 5.2）', () => {
@@ -198,7 +314,11 @@ describe('記録タブの起動時の表示', () => {
     }
 
     // U01 の要望「日付も含めてすべての情報が取得できたら」
-    it.todo('日付「10月18日（日）」は表示されず、ローディング UI が1つだけ表示される')
+    it('日付「10月18日（日）」は表示されず、ローディング UI が1つだけ表示される', async () => {
+      await renderListPending()
+      expect(screen.queryByText(TODAY)).not.toBeInTheDocument()
+      expectLoading()
+    })
     it('開始時刻のチップ（「今」「−5分」「−10分」「−15分」）と「今日の記録を見る」リンクは表示されない', async () => {
       await renderListPending()
       expectNoChipsAndLink()
@@ -208,13 +328,42 @@ describe('記録タブの起動時の表示', () => {
       expectNoCategoryButtons()
     })
     // U01 の要望「打刻ボタンと一緒に表示するようにしてください」
-    it.todo('取得できると、日付・開始時刻のチップ・カテゴリのボタン・「＋ カテゴリを追加」・「今日の記録を見る」リンク（移動先 `/summary/day/2026-10-18`）が同時に表示され、ローディング UI が消える')
+    it('取得できると、日付・開始時刻のチップ・カテゴリのボタン・「＋ カテゴリを追加」・「今日の記録を見る」リンク（移動先 `/summary/day/2026-10-18`）が同時に表示され、ローディング UI が消える', async () => {
+      const { release } = await renderListPending()
+      expectLoading()
+      expect(screen.queryByText(TODAY)).not.toBeInTheDocument()
+      expectNoChipsAndLink()
+      expectNoCategoryButtons()
+
+      await act(async () => release([READING]))
+      // カテゴリのボタンが出た時点で、ほかもそろっている
+      expect(await screen.findByRole('button', { name: '読書' })).toBeInTheDocument()
+      expect(screen.getByText(TODAY)).toBeInTheDocument()
+      expectIdleControls()
+      expectNoLoading()
+    })
     // 境界値：空データ
-    it.todo('カテゴリが0件でも、取得できれば日付・開始時刻のチップ・「＋ カテゴリを追加」・「今日の記録を見る」リンクが表示され、ローディング UI が消える')
+    it('カテゴリが0件でも、取得できれば日付・開始時刻のチップ・「＋ カテゴリを追加」・「今日の記録を見る」リンクが表示され、ローディング UI が消える', async () => {
+      const { release } = await renderListPending()
+      expectLoading()
+
+      await act(async () => release([]))
+      expect(await screen.findByRole('button', { name: ADD })).toBeEnabled()
+      expect(screen.getByText(TODAY)).toBeInTheDocument()
+      expectChipsAndLink()
+      expect(queryButton('読書')).not.toBeInTheDocument()
+      expectNoLoading()
+    })
   })
 
   describe('待機中画面：カテゴリ一覧の取得の失敗（SPEC 5.2・10）', () => {
-    it.todo('初回の取得に失敗すると、日付「10月18日（日）」・エラーメッセージ・「再試行」・「今日の記録を見る」リンクが表示される')
+    it('初回の取得に失敗すると、日付「10月18日（日）」・エラーメッセージ・「再試行」・「今日の記録を見る」リンクが表示される', async () => {
+      await renderListFailed()
+      expect(screen.getByText(TODAY)).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent(NETWORK_MESSAGE)
+      expect(screen.getByRole('button', { name: '再試行' })).toBeEnabled()
+      expectSummaryLink()
+    })
     it('初回の取得に失敗したときは、開始時刻のチップ・カテゴリのボタン・「＋ カテゴリを追加」・ローディング UI は表示されない', async () => {
       await renderListFailed()
       expect(screen.queryByRole('group', { name: '開始時刻' })).not.toBeInTheDocument()
@@ -222,7 +371,18 @@ describe('記録タブの起動時の表示', () => {
       expectNoCategoryButtons()
       expectNoLoading()
     })
-    it.todo('「再試行」を押して応答を待つ間はローディング UI だけになり、日付・開始時刻のチップ・「今日の記録を見る」リンク・エラーメッセージは表示されない')
+    it('「再試行」を押して応答を待つ間はローディング UI だけになり、日付・開始時刻のチップ・「今日の記録を見る」リンク・エラーメッセージは表示されない', async () => {
+      const { user } = await renderListFailed()
+      api.hold(LIST)
+      await user.click(screen.getByRole('button', { name: '再試行' }))
+      expectLoading()
+      expect(screen.queryByText(TODAY)).not.toBeInTheDocument()
+      expectNoChipsAndLink()
+      expectNoCategoryButtons()
+      expect(screen.queryByText(NETWORK_MESSAGE)).not.toBeInTheDocument()
+      expect(queryButton('再試行')).not.toBeInTheDocument()
+      expect(api.calls(LIST)).toHaveLength(2)
+    })
     it('「再試行」に成功すると、開始時刻のチップ・カテゴリのボタン・「＋ カテゴリを追加」・「今日の記録を見る」リンクが表示され、エラーメッセージが消える', async () => {
       const { user } = await renderListFailed()
       api.reply(LIST, [READING])
@@ -274,14 +434,91 @@ describe('記録タブの起動時の表示', () => {
   })
 
   describe('進行中画面（SPEC 5.2 の末尾の行・5.3・10）', () => {
-    it.todo('カテゴリの取得中はローディング UI が1つだけ表示され、経過時間・開始時刻・停止時刻のチップ・「停止」は表示されない')
-    it.todo('カテゴリが取得できると、カテゴリ名・開始時刻・経過時間「1:00:00」・停止時刻のチップ・「停止」が同時に表示され、ローディング UI が消える')
-    it.todo('自己学習の記録でカテゴリは取得できて学習内容の取得中は、ローディング UI が1つだけ表示され、カテゴリ名・経過時間・「停止」は表示されない')
+    it('カテゴリの取得中はローディング UI が1つだけ表示され、経過時間・開始時刻・停止時刻のチップ・「停止」は表示されない', async () => {
+      api.reply(CURRENT, RUNNING)
+      api.hold(LIST)
+      renderPage()
+      await waitForCalls(LIST)
+
+      expectLoading()
+      expectNoRunningContent()
+    })
+    it('カテゴリが取得できると、カテゴリ名・開始時刻・経過時間「1:00:00」・停止時刻のチップ・「停止」が同時に表示され、ローディング UI が消える', async () => {
+      api.reply(CURRENT, RUNNING)
+      const release = api.hold(LIST)
+      renderPage()
+      await waitForCalls(LIST)
+      expectNoRunningContent()
+
+      await respond(release, [READING])
+      expectRunningContent('読書')
+      expectNoLoading()
+    })
+    it('自己学習の記録でカテゴリは取得できて学習内容の取得中は、ローディング UI が1つだけ表示され、カテゴリ名・経過時間・「停止」は表示されない', async () => {
+      api.reply(CURRENT, STUDYING)
+      api.reply(LIST, [STUDY])
+      api.hold(TOPICS)
+      renderPage()
+      await waitForCalls(LIST, TOPICS)
+      await settle()
+
+      expectLoading()
+      expect(screen.queryByRole('heading', { name: '自己学習' })).not.toBeInTheDocument()
+      expectNoRunningContent()
+    })
     // 境界値：応答の順序が逆
-    it.todo('自己学習の記録で学習内容が先に取得できてカテゴリの取得中は、ローディング UI が1つだけ表示され、学習内容の名前・経過時間・「停止」は表示されない')
-    it.todo('自己学習の記録でカテゴリと学習内容がそろうと、カテゴリ名・学習内容の名前・経過時間・「停止」が同時に表示され、ローディング UI が消える')
+    it('自己学習の記録で学習内容が先に取得できてカテゴリの取得中は、ローディング UI が1つだけ表示され、学習内容の名前・経過時間・「停止」は表示されない', async () => {
+      api.reply(CURRENT, STUDYING)
+      api.reply(TOPICS, [AI])
+      api.hold(LIST)
+      renderPage()
+      await waitForCalls(LIST, TOPICS)
+      await settle()
+
+      expectLoading()
+      expect(screen.queryByText('AI')).not.toBeInTheDocument()
+      expectNoRunningContent()
+    })
+    it('自己学習の記録でカテゴリと学習内容がそろうと、カテゴリ名・学習内容の名前・経過時間・「停止」が同時に表示され、ローディング UI が消える', async () => {
+      api.reply(CURRENT, STUDYING)
+      const releaseList = api.hold(LIST)
+      const releaseTopics = api.hold(TOPICS)
+      renderPage()
+      await waitForCalls(LIST, TOPICS)
+
+      // 片方だけでは何も出さない
+      await respond(releaseList, [STUDY])
+      expect(screen.queryByRole('heading', { name: '自己学習' })).not.toBeInTheDocument()
+      expectNoRunningContent()
+
+      await respond(releaseTopics, [AI])
+      expectRunningContent('自己学習')
+      expect(screen.getByText('AI')).toBeInTheDocument()
+      expectNoLoading()
+    })
     // SPEC 10「通信エラー時はメッセージを表示し、操作を再試行できる」
-    it.todo('カテゴリの取得に失敗すると、ローディング UI は消え、エラーメッセージ・「再試行」・経過時間・「停止」が表示される')
-    it.todo('自己学習の記録で学習内容の取得に失敗すると、ローディング UI は消え、エラーメッセージ・「再試行」・カテゴリ名・経過時間・「停止」が表示される')
+    it('カテゴリの取得に失敗すると、ローディング UI は消え、エラーメッセージ・「再試行」・経過時間・「停止」が表示される', async () => {
+      api.reply(CURRENT, RUNNING)
+      api.fail(LIST)
+      renderPage()
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(NETWORK_MESSAGE)
+      expect(screen.getByRole('button', { name: '再試行' })).toBeEnabled()
+      expectTimerAndStop()
+      expectNoLoading()
+    })
+    it('自己学習の記録で学習内容の取得に失敗すると、ローディング UI は消え、エラーメッセージ・「再試行」・カテゴリ名・経過時間・「停止」が表示される', async () => {
+      api.reply(CURRENT, STUDYING)
+      api.reply(LIST, [STUDY])
+      api.fail(TOPICS)
+      renderPage()
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(NETWORK_MESSAGE)
+      await settle()
+      expect(screen.getByRole('button', { name: '再試行' })).toBeEnabled()
+      expect(screen.getByRole('heading', { name: '自己学習' })).toBeInTheDocument()
+      expectTimerAndStop()
+      expectNoLoading()
+    })
   })
 })
